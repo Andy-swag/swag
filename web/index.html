@@ -123,6 +123,7 @@
           </button>
           <div class="menu" id="swag-menu" hidden>
             <button data-act="router-open">查看 Swag 的终端</button>
+            <button data-act="router-handover">交接记忆并换新会话</button>
             <button data-act="router-restart">重启 Swag</button>
             <button data-act="pause">暂停投递</button>
             <hr>
@@ -500,6 +501,16 @@
 
 <div class="toasts" id="toasts"></div>
 
+<script>
+window.__swagBooted = false;
+setTimeout(function(){
+  if (window.__swagBooted) return;
+  var d = document.createElement("div");
+  d.style.cssText = "position:fixed;inset:auto 16px 16px;z-index:9999;padding:12px 16px;border-radius:12px;background:#111827;color:#f9fafb;font:13px/1.5 -apple-system,sans-serif;display:flex;align-items:center;gap:12px;box-shadow:0 8px 24px rgba(0,0,0,.25)";
+  d.innerHTML = '<span>Swag 页面脚本未能正常加载（可能是升级后浏览器缓存未刷新）</span><button onclick="location.reload(true)" style="margin-left:auto;padding:5px 12px;border-radius:8px;border:0;background:#fff;color:#111;font-weight:600;cursor:pointer">立即刷新</button>';
+  document.body && document.body.appendChild(d);
+}, 3500);
+</script>
 <script src="/vendor/xterm.js"></script>
 <script src="/panels.js"></script>
 <script src="/chat_engine.js"></script>

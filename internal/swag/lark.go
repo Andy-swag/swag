@@ -269,6 +269,11 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		k := larkNoticeKey(n, i)
 		ans, done := answered[k]
 		t := clip(n.text, 1500)
+		if n.tone == "blocked" {
+			if ref := reflowTerminalForCard(n.text, 1400); ref != "" {
+				t = ref
+			}
+		}
 		if n.re != nil {
 			t = "<font color='grey'>↩ " + larkEscape(n.re.line()) + "</font>\n" + t
 		}

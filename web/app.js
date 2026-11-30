@@ -488,6 +488,7 @@
   }
   function renderSide() {
     const blocked = state.agents.filter((a) => a.status === "blocked");
+    window.SwagChat?.syncAppBadge?.(blocked.length + activePending().length);
     $("#attention-group").hidden = blocked.length === 0;
     $("#attention").innerHTML = blocked.map(itemHTML).join("");
 
@@ -5287,7 +5288,7 @@
         })
         .replace(FILE_RE, (_, pre, p) => {
           const rawP = unesc(p);
-          return `${pre}${keep(`<a ${fileLinkAttrs(rawP, p, "打开这个文件")}>${p}</a>`)}`;
+          return `${pre}${keep(`<a ${fileLinkAttrs(rawP, p, "打开这个文件")}>${window.SwagChat?.fileChipLabel?.(rawP, p) || p}</a>`)}`;
         });
       while (r.includes("\u0001")) r = r.replace(/\u0001(\d+)\u0001/g, (_, n) => stash[+n]);
       return r;
@@ -5786,6 +5787,6 @@
     };
     $("#local-app-x").onclick = () => { store.set("local-app-off", true); $("#local-app").hidden = true; };
   }
-  window.SwagChat?.init?.({ api, esc, md, imagesIn, userText, plainLine, sepTime, hhmm, chatEntries, sendSuper, dismissPending, jumpToEntry, bindComposer, getTargetMachine: () => targetNow().machine });
+  window.SwagChat?.init?.({ api, esc, md, imagesIn, userText, plainLine, sepTime, hhmm, chatEntries, sendSuper, dismissPending, jumpToEntry, bindComposer, toast, getTargetMachine: () => targetNow().machine });
   boot();
 })();

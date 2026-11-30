@@ -473,13 +473,45 @@
     applyWide();
   }
 
+  function syncAppBadge(count) {
+    const n = Math.max(0, +count || 0);
+    const wantTitle = n > 0 ? `(${n}) Swag` : "Swag";
+    if (document.title !== wantTitle) document.title = wantTitle;
+    try {
+      if (n > 0 && typeof navigator.setAppBadge === "function") navigator.setAppBadge(n).catch?.(() => {});
+      else if (n === 0 && typeof navigator.clearAppBadge === "function") navigator.clearAppBadge().catch?.(() => {});
+    } catch {}
+  }
+
+  function fileChipLabel(rawPath, escapedFull) {
+    if (!rawPath || rawPath.length <= 38) return escapedFull;
+    const parts = rawPath.split("/").filter(Boolean);
+    const base = parts[parts.length - 1] || rawPath;
+    const parent = parts.length >= 2 ? parts[parts.length - 2] + "/" : "";
+    const esc = ctx?.esc || ((s) => s);
+    return `<span class="fp-dir">…/${esc(parent)}</span><span class="fp-name">${esc(base)}</span>`;
+  }
+
   function init(hooks) {
+    window.__swagBooted = true;
     ctx = hooks;
-    document.addEventListener("click", (ev) => {
+    document.addEventListener("click", async (ev) => {
       const btn = ev.target.closest("[data-focus-topic]");
       if (btn) {
         ev.preventDefault();
         openTopic(btn.dataset.focusTopic);
+        return;
+      }
+      const ho = ev.target.closest('[data-act="router-handover"]');
+      if (ho) {
+        ev.preventDefault();
+        ho.closest(".menu")?.setAttribute("hidden", "");
+        try {
+          await ctx.api("/api/super/handover", { method: "POST", body: {} });
+          ctx.toast?.("已触发记忆交接，写完记忆后将自动换新会话");
+        } catch (err) {
+          ctx.toast?.(err.message, "attn");
+        }
       }
     });
     document.addEventListener("keydown", (ev) => {
@@ -521,6 +553,8 @@
     init,
     patchHTML,
     patchAskBox,
+    syncAppBadge,
+    fileChipLabel,
     updateServerCursor,
     unreadDividerAfter,
     markReadAtBottom,

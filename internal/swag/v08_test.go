@@ -282,3 +282,35 @@ func TestSplitDreamProposalListRespectsBrackets(t *testing.T) {
 		t.Fatalf("unexpected split result: %#v", got)
 	}
 }
+
+func TestReflowTerminalForCardJoinsWrapsAndKeepsMenus(t *testing.T) {
+	raw := strings.Join([]string{
+		"╭──────────────────────────────────────────╮",
+		"│ This command wants to update your config │",
+		"│ file before running the deployment check │",
+		"│ ──────────────────────────────────────── │",
+		"│ 1. Allow once                            │",
+		"│ 2. Deny                                  │",
+		"│ - old_line                               │",
+		"│ + new_line                               │",
+		"╰──────────────────────────────────────────╯",
+	}, "\n")
+	got := reflowTerminalForCard(raw, 1400)
+	if !strings.Contains(got, "config file before running") {
+		t.Fatalf("expected hard-wrapped paragraph joined, got:\n%s", got)
+	}
+	if !strings.Contains(got, "1. Allow once\n2. Deny") {
+		t.Fatalf("expected menu items kept separate, got:\n%s", got)
+	}
+	if !strings.Contains(got, `\- old_line`) || !strings.Contains(got, `\+ new_line`) {
+		t.Fatalf("expected diff prefixes escaped, got:\n%s", got)
+	}
+	if strings.Contains(got, "╭") || strings.Contains(got, "╰") {
+		t.Fatalf("expected frame chrome stripped, got:\n%s", got)
+	}
+	// Budget cap trims tail safely.
+	clipped := reflowTerminalForCard(strings.Repeat("line of output text here\n", 100), 200)
+	if len(clipped) > 200 || !strings.HasPrefix(clipped, "…\n") {
+		t.Fatalf("expected clipped tail <= 200 bytes, got len=%d: %q", len(clipped), clipped)
+	}
+}

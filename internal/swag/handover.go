@@ -158,6 +158,49 @@ This turn is for the files alone: edit them, then stop. Your next session handle
 	sp.mu.Unlock()
 }
 
+// StartHandover manually triggers a graceful memory handover and fresh router session.
+func (sp *Super) StartHandover(ctx context.Context) error {
+	sp.mu.Lock()
+	if sp.dream != nil {
+		sp.mu.Unlock()
+		return fmt.Errorf("Swag 正在做梦，稍后再交接")
+	}
+	if sp.handover != nil {
+		sp.mu.Unlock()
+		return fmt.Errorf("Swag 已经在交接记忆中了")
+	}
+	pct := sp.routerUsage.Pct()
+	sp.mu.Unlock()
+
+	live, ok := sp.liveAgents(ctx)
+	if !ok {
+		return fmt.Errorf("herdr 暂不可用")
+	}
+	a, alive := live[routerName]
+	if !alive {
+		return fmt.Errorf("Swag 当前未运行，无需交接")
+	}
+	if a.Status == "working" {
+		return fmt.Errorf("Swag 正在处理当前轮次，请等它回复完再交接")
+	}
+	kind := a.Kind
+	if kind == "antigravity" {
+		kind = "agy"
+	}
+	prompt := fmt.Sprintf(`[swag] Manual handover requested by the human. Swag will restart you in a fresh session as soon as you finish this. Update memory/ (instructions.md, open tasks/, notes/ + notes/index.md; keep up-front files under ~%d KB) with anything worth keeping, then stop.`, upFrontBudget/1024)
+	if err := sp.writeRouterFiles(); err != nil {
+		log.Printf("router files: %v", err)
+	}
+	if err := sp.s.herdr.Prompt(ctx, routerName, prompt); err != nil {
+		return fmt.Errorf("发送交接指令失败：%w", err)
+	}
+	sp.mu.Lock()
+	sp.handover = &handover{at: time.Now(), kind: kind, session: a.Session, pct: pct}
+	sp.addEntryLocked("event", mainThread, "已触发手动记忆交接，Swag 写完记忆后会自动换一个新会话", "", "info")
+	sp.mu.Unlock()
+	return nil
+}
+
 func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	e := &Ended{
 		Kind: h.kind, Cwd: sp.routerDir(), Name: routerName, Session: h.session, Ended: time.Now(),

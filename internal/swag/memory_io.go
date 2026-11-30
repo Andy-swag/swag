@@ -277,6 +277,15 @@ func (s *Server) extraSuperRoutes(mux *http.ServeMux) {
 	api("GET /api/super/memory/export", s.superMemoryExport)
 	api("POST /api/super/memory/import", s.superMemoryImport)
 	api("POST /api/super/read", s.superReadCursor)
+	api("POST /api/super/handover", s.superHandover)
+}
+
+func (s *Server) superHandover(w http.ResponseWriter, r *http.Request) {
+	if err := s.sup.StartHandover(r.Context()); err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) superMemoryExport(w http.ResponseWriter, r *http.Request) {

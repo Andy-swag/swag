@@ -2024,6 +2024,8 @@ select.picked { display: none; }
   border: 1px solid var(--line); background: var(--bg-2, transparent); color: var(--fg-2); cursor: pointer;
 }
 .td-fold-btn:hover { color: var(--fg); border-color: var(--fg-3); }
+.fp-dir { opacity: .62; font-size: .92em; }
+.fp-name { font-weight: 550; }
 @media (max-width: 900px) {
   .td-drawer, .td-drawer.wide { width: 100%; }
   #td-widen { display: none; }
