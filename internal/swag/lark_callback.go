@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,17 +27,95 @@ var (
 	larkCardSumMu      sync.Mutex
 	larkCardSum        = map[string]string{}
 	larkCardStateMu    sync.Mutex
+	larkCardLoaded     bool
+	larkCardLoadedPath string
 	larkCardSeq        atomic.Int64
 	larkCardStates     = map[string]*larkCardState{}
 	larkCardByRe       = map[string]string{}
+	larkCardInFlight   = map[string]int{}
 )
 
 type larkCardState struct {
-	ID       string
-	Notices  []notice
-	Link     string
-	Answered map[string]string
-	At       time.Time
+	ID        string            `json:"id"`
+	MessageID string            `json:"message_id,omitempty"`
+	Notices   []larkNoticeWire  `json:"notices"`
+	Link      string            `json:"link,omitempty"`
+	Answered  map[string]string `json:"answered,omitempty"`
+	At        time.Time         `json:"at"`
+}
+
+func larkCardStorePath() string { return filepath.Join(swagDir(), "lark-cards.json") }
+
+func noticesToWire(ns []notice) []larkNoticeWire {
+	out := make([]larkNoticeWire, 0, len(ns))
+	for _, n := range ns {
+		out = append(out, larkNoticeWire{Tone: n.tone, Text: n.text, EntryID: n.entryID, Ref: n.ref, Re: n.re, Options: n.options, OptionURLs: n.optionURLs, Check: n.check})
+	}
+	return out
+}
+
+func wireToNotices(ws []larkNoticeWire) []notice {
+	out := make([]notice, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, notice{tone: w.Tone, text: w.Text, entryID: w.EntryID, ref: w.Ref, re: w.Re, options: w.Options, optionURLs: w.OptionURLs, check: w.Check})
+	}
+	return out
+}
+
+func indexLarkCardLocked(st *larkCardState) {
+	for _, n := range st.Notices {
+		if n.EntryID != "" {
+			larkCardByRe[n.EntryID] = st.ID
+		}
+		if n.Tone == "blocked" && n.Ref != "" {
+			larkCardByRe["blocked:"+n.Ref] = st.ID
+		}
+	}
+}
+
+func ensureLarkCardsLoadedLocked() {
+	p := larkCardStorePath()
+	if larkCardLoaded && larkCardLoadedPath == p {
+		return
+	}
+	larkCardLoaded, larkCardLoadedPath = true, p
+	larkCardStates = map[string]*larkCardState{}
+	larkCardByRe = map[string]string{}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var list []*larkCardState
+	if json.Unmarshal(b, &list) != nil {
+		return
+	}
+	for _, st := range list {
+		if st == nil || st.ID == "" || time.Since(st.At) > 48*time.Hour {
+			continue
+		}
+		if st.Answered == nil {
+			st.Answered = map[string]string{}
+		}
+		larkCardStates[st.ID] = st
+		indexLarkCardLocked(st)
+	}
+}
+
+func saveLarkCardsLocked() {
+	list := make([]*larkCardState, 0, len(larkCardStates))
+	for k, st := range larkCardStates {
+		if time.Since(st.At) > 48*time.Hour {
+			delete(larkCardStates, k)
+			continue
+		}
+		list = append(list, st)
+	}
+	if len(list) > 100 {
+		list = list[len(list)-100:]
+	}
+	if b, err := json.Marshal(list); err == nil {
+		_ = writeFileAtomic(larkCardStorePath(), b, 0o600)
+	}
 }
 
 func rememberLarkCardState(ns []notice, link string) string {
@@ -50,40 +130,60 @@ func rememberLarkCardState(ns []notice, link string) string {
 		return ""
 	}
 	cid := fmt.Sprintf("c%d_%d", time.Now().Unix(), larkCardSeq.Add(1))
-	cp := make([]notice, len(ns))
-	copy(cp, ns)
-	st := &larkCardState{ID: cid, Notices: cp, Link: link, Answered: map[string]string{}, At: time.Now()}
+	st := &larkCardState{ID: cid, Notices: noticesToWire(ns), Link: link, Answered: map[string]string{}, At: time.Now()}
 	larkCardStateMu.Lock()
-	if len(larkCardStates) > 200 {
-		for k, v := range larkCardStates {
-			if time.Since(v.At) > 48*time.Hour {
-				delete(larkCardStates, k)
-			}
-		}
-	}
+	ensureLarkCardsLoadedLocked()
 	larkCardStates[cid] = st
-	for _, n := range cp {
-		if n.entryID != "" {
-			larkCardByRe[n.entryID] = cid
-		}
-	}
+	indexLarkCardLocked(st)
+	saveLarkCardsLocked()
 	larkCardStateMu.Unlock()
 	return cid
 }
 
+func attachLarkCardMessageID(cid, msgID string) {
+	if cid == "" || msgID == "" {
+		return
+	}
+	larkCardStateMu.Lock()
+	ensureLarkCardsLoadedLocked()
+	if st := larkCardStates[cid]; st != nil {
+		st.MessageID = msgID
+		saveLarkCardsLocked()
+	}
+	larkCardStateMu.Unlock()
+}
+
 func markLarkCardAnswered(cid, re, opt string) (string, bool) {
+	card, _, ok := markLarkCardAnsweredState(cid, re, opt, false)
+	return card, ok
+}
+
+func markLarkCardAnsweredState(cid, re, opt string, skipIfAnswered bool) (cardJSON, msgID string, ok bool) {
 	larkCardStateMu.Lock()
 	defer larkCardStateMu.Unlock()
+	ensureLarkCardsLoadedLocked()
 	if cid == "" && re != "" {
 		cid = larkCardByRe[re]
 	}
 	st := larkCardStates[cid]
 	if st == nil {
-		return "", false
+		return "", "", false
 	}
-	key := re
+	ns := wireToNotices(st.Notices)
+	key := ""
+	if strings.HasPrefix(re, "blocked:") {
+		wantRef := strings.TrimPrefix(re, "blocked:")
+		for i, n := range ns {
+			if n.tone == "blocked" && n.ref == wantRef {
+				key = larkNoticeKey(n, i)
+				break
+			}
+		}
+	} else if re != "" {
+		key = re
+	}
 	if key == "" {
-		for i, n := range st.Notices {
+		for i, n := range ns {
 			k := larkNoticeKey(n, i)
 			if n.needsYou() && st.Answered[k] == "" {
 				key = k
@@ -91,14 +191,103 @@ func markLarkCardAnswered(cid, re, opt string) (string, bool) {
 			}
 		}
 	}
-	if key != "" {
-		st.Answered[key] = opt
+	if key == "" {
+		return "", "", false
 	}
+	if skipIfAnswered && st.Answered[key] != "" {
+		return "", "", false
+	}
+	st.Answered[key] = opt
+	saveLarkCardsLocked()
 	ansCopy := make(map[string]string, len(st.Answered))
 	for k, v := range st.Answered {
 		ansCopy[k] = v
 	}
-	return renderLarkCard(st.Notices, st.Link, st.ID, ansCopy), true
+	return renderLarkCard(ns, st.Link, st.ID, ansCopy), st.MessageID, true
+}
+
+func larkResolveCards(ctx context.Context, keys []string, label string) int {
+	bin, _, _, problem := lark.get(false)
+	if problem != "" || bin == "" || len(keys) == 0 {
+		return 0
+	}
+	updated := 0
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		larkCardStateMu.Lock()
+		inFlight := larkCardInFlight[k] > 0
+		larkCardStateMu.Unlock()
+		if inFlight {
+			continue
+		}
+		cardJSON, msgID, ok := markLarkCardAnsweredState("", k, label, true)
+		if !ok || msgID == "" {
+			continue
+		}
+		if patchLarkCardMessage(ctx, bin, msgID, cardJSON) == nil {
+			updated++
+		}
+	}
+	return updated
+}
+
+func patchLarkCardMessage(ctx context.Context, bin, msgID, cardJSON string) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(map[string]string{"content": cardJSON})
+	payload := strings.TrimSuffix(buf.String(), "\n")
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, bin, "im", "messages", "patch", "--as", "bot", "--message-id", msgID, "--data", payload).CombinedOutput()
+	if err != nil {
+		log.Printf("lark card patch %s failed: %v (%s)", msgID, err, clip(string(out), 200))
+		return err
+	}
+	return nil
+}
+
+func (sp *Super) pendingIDsLocked() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range sp.pendingLocked(time.Now()) {
+		if p.ID != "" {
+			out[p.ID] = true
+		}
+	}
+	return out
+}
+
+func (sp *Super) syncResolvedLarkLocked(before map[string]bool, userText string, re *Quote) {
+	if !sp.st.Settings.NotifyLark || sp.s == nil {
+		return
+	}
+	after := sp.pendingIDsLocked()
+	var resolved []string
+	seen := map[string]bool{}
+	for id := range before {
+		if !after[id] && !seen[id] {
+			seen[id] = true
+			resolved = append(resolved, id)
+		}
+	}
+	if re != nil && re.Entry != "" && !seen[re.Entry] {
+		resolved = append(resolved, re.Entry)
+	}
+	if len(resolved) == 0 {
+		return
+	}
+	label := "已在 Swag 回复：" + clip(oneLine(userText), 40)
+	go sp.s.larkResolve(context.Background(), resolved, label)
+}
+
+func (sp *Super) syncLarkResolve(keys []string, label string) {
+	if sp == nil || sp.s == nil || len(keys) == 0 {
+		return
+	}
+	go sp.s.larkResolve(context.Background(), keys, label)
 }
 
 func rememberLarkSummary(re, summary string) {
@@ -354,6 +543,21 @@ func (s *Server) handleLarkCardEvent(ctx context.Context, bin, hubBase, raw stri
 		}
 	}
 	larkCardSeenMu.Unlock()
+
+	if act.Re != "" {
+		larkCardStateMu.Lock()
+		larkCardInFlight[act.Re]++
+		larkCardStateMu.Unlock()
+		defer func() {
+			larkCardStateMu.Lock()
+			if larkCardInFlight[act.Re] <= 1 {
+				delete(larkCardInFlight, act.Re)
+			} else {
+				larkCardInFlight[act.Re]--
+			}
+			larkCardStateMu.Unlock()
+		}()
+	}
 
 	delivered := false
 	if !s.node && s.sup != nil {

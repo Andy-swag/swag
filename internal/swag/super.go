@@ -145,14 +145,20 @@ func (sp *Super) addEntryReLocked(role, thread, text, ref, tone string, re *Quot
 }
 
 func (sp *Super) addEntryReplyLocked(role, thread, text, ref, tone string, re *Quote, opts []string, check bool) *Entry {
+	var beforePend map[string]bool
+	if role == "user" && (thread == "" || thread == mainThread) {
+		beforePend = sp.pendingIDsLocked()
+	}
 	e := &Entry{ID: sp.st.nextID("e"), Role: role, Thread: thread, Text: text, At: time.Now(), Ref: ref, Tone: tone, Re: re, Options: opts, Check: check}
 	sp.st.Entries = append(sp.st.Entries, e)
 	if role == "swag" || tone == "blocked" || tone == "error" {
 		before := len(sp.notifyBuf)
 		sp.queueNotifyLocked(role, text, tone, re, check, opts...)
 		if len(sp.notifyBuf) > before {
-			sp.notifyBuf[len(sp.notifyBuf)-1].entryID = e.ID
+			sp.notifyBuf[len(sp.notifyBuf)-1].entryID, sp.notifyBuf[len(sp.notifyBuf)-1].ref = e.ID, ref
 		}
+	} else if beforePend != nil {
+		sp.syncResolvedLarkLocked(beforePend, text, re)
 	}
 	sp.changed()
 	return e
@@ -392,6 +398,9 @@ func (sp *Super) tick(parent context.Context) {
 		a, alive := live[w.Name]
 		if !alive {
 			if w.Status != "starting" && w.Status != "failed" {
+				if w.Status == "blocked" {
+					sp.syncLarkResolve([]string{"blocked:" + w.Name}, "会话已结束")
+				}
 				w.Ended, w.Status = true, "gone"
 				sp.ingestLocked("worker", w.Thread, w.Name, fmt.Sprintf("worker %s exited (its herdr pane is gone).", w.Name), "", "", w.Name)
 				sp.addEntryLocked("event", w.Thread, w.Name+" 已退出", w.Name, "info")
@@ -438,6 +447,9 @@ func (sp *Super) tick(parent context.Context) {
 			w.Status = a.Status
 			w.PaneID = a.Pane
 			sp.changed()
+			if prev == "blocked" {
+				sp.syncLarkResolve([]string{"blocked:" + w.Name}, "已在 Swag 处理确认")
+			}
 			switch {
 			case a.Status == "blocked":
 				fin = append(fin, finished{w, true})
@@ -1423,9 +1435,9 @@ func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check boo
 // A notice is one thing to tell you: what Swag said (and what about), or
 // what needs you.
 type notice struct {
-	tone, text string
-	entryID    string
-	re         *Quote
+	tone, text   string
+	entryID, ref string
+	re           *Quote
 	options    []string
 	optionURLs []string
 	check      bool
@@ -1640,6 +1652,9 @@ func (sp *Super) Dismiss(id string) {
 	sp.mu.Unlock()
 	if changed && hasDB {
 		sp.flush()
+	}
+	if changed {
+		sp.syncLarkResolve([]string{id}, "已在 Swag 标记已看/忽略")
 	}
 }
 

@@ -119,6 +119,7 @@ func (s *Server) nodeRoutesExtra(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/node/dream-external", s.nodeDreamExternal)
 	mux.HandleFunc("GET /api/node/lark-status", s.nodeLarkStatus)
 	mux.HandleFunc("POST /api/node/lark-send", s.nodeLarkSend)
+	mux.HandleFunc("POST /api/node/lark-resolve", s.nodeLarkResolve)
 	mux.HandleFunc("GET /api/node/usage", s.nodeUsage)
 	mux.HandleFunc("GET /api/node/quota", s.nodeQuota)
 	mux.HandleFunc("GET /api/node/router-memory", s.nodeRouterMemoryGet)
@@ -320,6 +321,7 @@ type larkNoticeWire struct {
 	Tone       string   `json:"tone"`
 	Text       string   `json:"text"`
 	EntryID    string   `json:"entry_id,omitempty"`
+	Ref        string   `json:"ref,omitempty"`
 	Re         *Quote   `json:"re,omitempty"`
 	Options    []string `json:"options,omitempty"`
 	OptionURLs []string `json:"option_urls,omitempty"`
@@ -339,15 +341,23 @@ func (s *Server) nodeLarkSend(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	ns := make([]notice, 0, len(body.Notices))
-	for _, n := range body.Notices {
-		ns = append(ns, notice{tone: n.Tone, text: n.Text, entryID: n.EntryID, re: n.Re, options: n.Options, optionURLs: n.OptionURLs, check: n.Check})
-	}
-	if err := larkSend(ns, body.Link); err != nil {
+	if err := larkSend(wireToNotices(body.Notices), body.Link); err != nil {
 		writeJSON(w, 502, map[string]any{"error": err.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) nodeLarkResolve(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Keys  []string `json:"keys"`
+		Label string   `json:"label"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	n := larkResolveCards(r.Context(), body.Keys, body.Label)
+	writeJSON(w, 200, map[string]any{"ok": true, "updated": n})
 }
 
 // ---------------------------------------------------------------- hub helpers
@@ -670,13 +680,29 @@ func (s *Server) larkNotify(ctx context.Context, ns []notice, link string) error
 		return fmt.Errorf("指定的飞书机器 %q 未在线", want)
 	}
 	if id != "" {
-		wire := make([]larkNoticeWire, 0, len(ns))
-		for _, n := range ns {
-			wire = append(wire, larkNoticeWire{Tone: n.tone, Text: n.text, EntryID: n.entryID, Re: n.re, Options: n.options, OptionURLs: n.optionURLs, Check: n.check})
-		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return s.nodeJSON(cctx, id, "POST", "/api/node/lark-send", map[string]any{"notices": wire, "link": link}, nil)
+		return s.nodeJSON(cctx, id, "POST", "/api/node/lark-send", map[string]any{"notices": noticesToWire(ns), "link": link}, nil)
 	}
 	return larkSend(ns, link)
+}
+
+func (s *Server) larkResolve(ctx context.Context, keys []string, label string) {
+	if s == nil || len(keys) == 0 {
+		return
+	}
+	if s.sup != nil && !s.sup.settings().NotifyLark {
+		return
+	}
+	id, want := s.resolveLarkMachine()
+	if want != "" && id == "" {
+		return
+	}
+	if id != "" {
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		_ = s.nodeJSON(cctx, id, "POST", "/api/node/lark-resolve", map[string]any{"keys": keys, "label": label}, nil)
+		return
+	}
+	larkResolveCards(ctx, keys, label)
 }

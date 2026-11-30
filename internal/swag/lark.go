@@ -148,6 +148,30 @@ func splitLarkBatches(ns []notice) [][]notice {
 	return out
 }
 
+func extractLarkMessageID(out []byte) string {
+	var top struct {
+		MessageID string `json:"message_id"`
+		Data      struct {
+			MessageID string `json:"message_id"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(bytes.TrimSpace(out), &top) == nil {
+		if top.MessageID != "" {
+			return top.MessageID
+		}
+		if top.Data.MessageID != "" {
+			return top.Data.MessageID
+		}
+	}
+	if i := strings.Index(string(out), `"om_`); i >= 0 {
+		rest := string(out)[i+1:]
+		if j := strings.IndexByte(rest, '"'); j > 3 && j < 80 {
+			return rest[:j]
+		}
+	}
+	return ""
+}
+
 // larkSend writes to the logged-in user, as the bot (a message from yourself
 // would not ring): a card, or plain text if the card is turned down.
 func larkSend(ns []notice, link string) error {
@@ -156,25 +180,30 @@ func larkSend(ns []notice, link string) error {
 		return errors.New(problem)
 	}
 	jumpLink := larkJumpURL(link)
-	send := func(args ...string) error {
+	send := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		args = append([]string{"im", "+messages-send", "--as", "bot", "--user-id", openID}, args...)
-		if out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput(); err != nil {
-			return errors.New(clip(string(out), 300))
+		out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+		if err != nil {
+			return out, errors.New(clip(string(out), 300))
 		}
-		return nil
+		return out, nil
 	}
 	for _, batch := range splitLarkBatches(ns) {
-		err := send("--msg-type", "interactive", "--content", larkCard(batch, jumpLink))
+		cardJSON, cid := larkCardWithID(batch, jumpLink)
+		out, err := send("--msg-type", "interactive", "--content", cardJSON)
 		if err == nil {
+			if msgID := extractLarkMessageID(out); cid != "" && msgID != "" {
+				attachLarkCardMessageID(cid, msgID)
+			}
 			continue
 		}
 		text := noticesText(batch)
 		if jumpLink != "" {
 			text += "\n\n打开 Swag：" + jumpLink
 		}
-		if err2 := send("--text", text); err2 != nil {
+		if _, err2 := send("--text", text); err2 != nil {
 			lark.get(true) // logged out, or moved: look again next time
 			return err2
 		}
@@ -194,9 +223,14 @@ func larkNoticeKey(n notice, idx int) string {
 // (orange when it needs you, as on the page), the body is Swag's own
 // Markdown, and a button opens Swag.
 func larkCard(ns []notice, link string) string {
+	card, _ := larkCardWithID(ns, link)
+	return card
+}
+
+func larkCardWithID(ns []notice, link string) (string, string) {
 	link = larkJumpURL(link)
 	cid := rememberLarkCardState(ns, link)
-	return renderLarkCard(ns, link, cid, nil)
+	return renderLarkCard(ns, link, cid, nil), cid
 }
 
 func renderLarkCard(ns []notice, link, cid string, answered map[string]string) string {

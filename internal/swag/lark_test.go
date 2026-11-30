@@ -243,3 +243,69 @@ func TestLarkCardPartialUpdatePreservesOtherItems(t *testing.T) {
 		}
 	}
 }
+
+func TestSwagActionSyncsAndPatchesLarkCard(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SWAG_HOME", dir)
+	patchLog := filepath.Join(dir, "patch.log")
+	script := `#!/bin/sh
+if [ "$1" = auth ]; then
+  echo '{"identities":{"bot":{"available":true},"user":{"openId":"ou_test","userName":"T"}}}'
+  exit 0
+fi
+if [ "$1" = im ] && [ "$2" = "+messages-send" ]; then
+  echo '{"message_id":"om_msg_999","chat_id":"oc_1"}'
+  exit 0
+fi
+if [ "$1" = im ] && [ "$2" = "messages" ] && [ "$3" = "patch" ]; then
+  printf '%s\n' "$@" >> "` + patchLog + `"
+  echo '{"code":0}'
+  exit 0
+fi
+`
+	if err := os.WriteFile(filepath.Join(dir, "lark-cli"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	binCache.Delete("lark-cli")
+	lark.get(true)
+	prevCB := larkCallbackActive.Swap(true)
+	t.Cleanup(func() {
+		larkCallbackActive.Store(prevCB)
+		binCache.Delete("lark-cli")
+		lark.get(true)
+	})
+
+	if err := larkSend([]notice{
+		{text: "是否发布 v1.0？", entryID: "e501", options: []string{"同意发布", "暂缓"}},
+		{tone: "blocked", text: "build-job 等你确认", entryID: "e502", ref: "build-job"},
+	}, "http://hub:7788/#/swag"); err != nil {
+		t.Fatalf("larkSend err = %v", err)
+	}
+
+	// Simulate node restart: force reload from persisted lark-cards.json.
+	larkCardStateMu.Lock()
+	larkCardLoaded = false
+	larkCardStates = map[string]*larkCardState{}
+	larkCardByRe = map[string]string{}
+	larkCardStateMu.Unlock()
+
+	if n := larkResolveCards(t.Context(), []string{"e501", "blocked:build-job"}, "已在 Swag 回复：同意发布"); n != 2 {
+		t.Fatalf("expected 2 cards patched after reload, got %d", n)
+	}
+	// Idempotent: resolving already-answered keys must not patch again.
+	if n := larkResolveCards(t.Context(), []string{"e501", "blocked:build-job"}, "已在 Swag 回复：同意发布"); n != 0 {
+		t.Fatalf("expected 0 duplicate patches, got %d", n)
+	}
+
+	b, err := os.ReadFile(patchLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{"--message-id\nom_msg_999", "Swag · 已确认", "已在 Swag 回复：同意发布", `\"template\":\"green\"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("patch log missing %q:\n%s", want, got)
+		}
+	}
+}
