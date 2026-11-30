@@ -314,3 +314,46 @@ func TestReflowTerminalForCardJoinsWrapsAndKeepsMenus(t *testing.T) {
 		t.Fatalf("expected clipped tail <= 200 bytes, got len=%d: %q", len(clipped), clipped)
 	}
 }
+
+func TestMachineOnlineGuardsOfflineRemoteWorkers(t *testing.T) {
+	h := &Herdr{
+		local: &Machine{ID: "hub-1", Local: true, Online: true},
+		remote: map[string]*Machine{
+			"node-up":   {ID: "node-up", Online: true},
+			"node-down": {ID: "node-down", Online: false},
+		},
+	}
+	if !h.MachineOnline("") || !h.MachineOnline("hub") || !h.MachineOnline("hub-1") {
+		t.Fatal("expected local/hub machine to be online")
+	}
+	if !h.MachineOnline("node-up") {
+		t.Fatal("expected connected remote node to be online")
+	}
+	if h.MachineOnline("node-down") {
+		t.Fatal("expected disconnected remote node to be offline")
+	}
+	if h.MachineOnline("node-missing") {
+		t.Fatal("expected unknown remote node to be offline")
+	}
+	sp := &Super{s: &Server{herdr: h}}
+	if !sp.machineOnline("node-up") || sp.machineOnline("node-down") {
+		t.Fatal("Super.machineOnline should delegate to Herdr.MachineOnline")
+	}
+}
+
+func TestStartupBannerGraceExtendedTo45s(t *testing.T) {
+	sp := &Super{st: &State{Workers: map[string]*Worker{}, Threads: map[string]*Thread{}}}
+	wk := &Worker{Name: "w-boot", Thread: mainThread, CreatedAt: time.Now().Add(-30 * time.Second)}
+	banner := "OpenAI Codex v0.172.0\nAsk Codex to do anything"
+	sp.mu.Lock()
+	before := len(sp.st.Entries)
+	handled := sp.handleWorkerNonProgressLocked(wk, banner)
+	after := len(sp.st.Entries)
+	sp.mu.Unlock()
+	if !handled {
+		t.Fatal("expected startup banner at 30s to be handled silently")
+	}
+	if after != before {
+		t.Fatalf("expected no false non-progress event at 30s, got %d new entries", after-before)
+	}
+}

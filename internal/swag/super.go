@@ -397,7 +397,7 @@ func (sp *Super) tick(parent context.Context) {
 		}
 		a, alive := live[w.Name]
 		if !alive {
-			if w.Status != "starting" && w.Status != "failed" {
+			if w.Status != "starting" && w.Status != "failed" && sp.machineOnline(w.Machine) {
 				if w.Status == "blocked" {
 					sp.syncLarkResolve([]string{"blocked:" + w.Name}, "会话已结束")
 				}

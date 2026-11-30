@@ -160,9 +160,16 @@ func nextEscalationHint(w *Worker) string {
 	return "--auth-profile swag-pool --model tier-strong"
 }
 
+func (sp *Super) machineOnline(machine string) bool {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil {
+		return true
+	}
+	return sp.s.herdr.MachineOnline(machine)
+}
+
 func (sp *Super) handleWorkerNonProgressLocked(w *Worker, summary string) bool {
 	age := time.Since(w.CreatedAt)
-	if age < 20*time.Second && w.ReportAt.IsZero() && isStartupBannerOnly(summary) {
+	if age < 45*time.Second && w.ReportAt.IsZero() && isStartupBannerOnly(summary) {
 		return true
 	}
 	esc := nextEscalationHint(w)

@@ -232,6 +232,18 @@ func (h *Herdr) machine(id string) (*Machine, error) {
 	return m, nil
 }
 
+// MachineOnline reports whether the target machine is local or currently connected.
+func (h *Herdr) MachineOnline(id string) bool {
+	if h == nil || id == "" || id == "hub" || (h.local != nil && id == h.local.ID) {
+		return true
+	}
+	h.mu.RLock()
+	m := h.remote[id]
+	online := m != nil && m.Online
+	h.mu.RUnlock()
+	return online
+}
+
 // Machines lists the hub's machine first, then the others by name.
 func (h *Herdr) Machines() []Machine {
 	h.mu.RLock()
