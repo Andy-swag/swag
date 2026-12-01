@@ -2,6 +2,7 @@ package swag
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ const (
 	orphanTaskCooldown   = 2 * time.Hour
 	wedgedRouterAfter    = 4 * time.Minute
 	wedgedRouterCooldown = 15 * time.Minute
+	staleWorkingAfter    = 90 * time.Second
+	staleWorkingPoll     = 15 * time.Second
 )
 
 var (
@@ -26,6 +29,13 @@ var (
 	bannerOnlyRe    = regexp.MustCompile(`(?i)(OpenAI Codex|Ask Codex to do anything|YOLO mode|Claude Code)`)
 	agentFatalErrRe = regexp.MustCompile(`(?i)(api error|please run /login|invalid api key|quota exceeded|daily limit|rate.?limit(ed)?\b|overloaded|unauthori[sz]ed|credit balance|unexpected status \d{3})`)
 	agentWarnRe     = regexp.MustCompile(`(?i)(⚠\s*\d+\s*warnings?|f2 to view|⚠\s*warning\b|update available|deprecated|model.?fallback|falling back to|migrations?\b)`)
+	activeInterruptRe  = regexp.MustCompile(`(?i)(esc to interrupt|ctrl\+c to interrupt|press esc to cancel)`)
+	brailleSpinnerRe   = regexp.MustCompile(`[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]`)
+	activeGlyphRe      = regexp.MustCompile(`^[✻✶✳✽✢·•*]\s+\S+`)
+	completedTurnRe    = regexp.MustCompile(`(?i)\b(worked|baked|brewed|cooked|cogitated|crunched|sautéed|sauteed)\s+for\b`)
+	activeWorkingVerb  = regexp.MustCompile(`(?i)\b(working|thinking|reasoning|running|reading|searching|editing|writing|planning|analyzing|executing|calling)\b`)
+	idlePromptLineRe   = regexp.MustCompile(`^\s*[›❯>]\s*(Ask |Type |Send |$)`)
+	idleFooterLineRe   = regexp.MustCompile(`(?i)(\?\s*for shortcuts|context left|shift\+tab to cycle|tab to queue)`)
 )
 
 func isAgentFatalError(line string) bool {
@@ -44,11 +54,16 @@ func isAgentFatalError(line string) bool {
 
 var watchdogState = struct {
 	sync.Mutex
-	seenReply         map[string]bool
-	lastPromise       time.Time
-	orphanSent        map[string]time.Time
-	routerWedgedSince time.Time
-	lastWedgedRestart time.Time
+	seenReply           map[string]bool
+	lastPromise         time.Time
+	orphanSent          map[string]time.Time
+	routerWedgedSince   time.Time
+	lastWedgedRestart   time.Time
+	routerWorkingSince  time.Time
+	routerWorkingPane   string
+	routerIdleScreen    string
+	routerIdleCheckedAt time.Time
+	routerStaleWorking  bool
 }{
 	seenReply:  map[string]bool{},
 	orphanSent: map[string]time.Time{},
@@ -61,7 +76,172 @@ func resetWatchdogState() {
 	watchdogState.orphanSent = map[string]time.Time{}
 	watchdogState.routerWedgedSince = time.Time{}
 	watchdogState.lastWedgedRestart = time.Time{}
+	watchdogState.routerWorkingSince = time.Time{}
+	watchdogState.routerWorkingPane = ""
+	watchdogState.routerIdleScreen = ""
+	watchdogState.routerIdleCheckedAt = time.Time{}
+	watchdogState.routerStaleWorking = false
 	watchdogState.Unlock()
+}
+
+func resetRouterWorkingState() {
+	watchdogState.Lock()
+	watchdogState.routerWorkingSince = time.Time{}
+	watchdogState.routerWorkingPane = ""
+	watchdogState.routerIdleScreen = ""
+	watchdogState.routerIdleCheckedAt = time.Time{}
+	watchdogState.routerStaleWorking = false
+	watchdogState.Unlock()
+}
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+func stripANSI(s string) string {
+	if !strings.ContainsRune(s, '\x1b') {
+		return s
+	}
+	return ansiEscapeRe.ReplaceAllString(s, "")
+}
+
+func bottomNonEmptyLines(screen string, limit int) []string {
+	raw := strings.Split(strings.ReplaceAll(stripANSI(screen), "\r\n", "\n"), "\n")
+	out := make([]string, 0, limit)
+	for i := len(raw) - 1; i >= 0 && len(out) < limit; i-- {
+		l := strings.TrimSpace(raw[i])
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// screenLooksActivelyWorking reports whether the bottom of a detection screen
+// displays a live working/interrupt cue rather than a completed-turn summary.
+func screenLooksActivelyWorking(screen string) bool {
+	for _, l := range bottomNonEmptyLines(screen, 12) {
+		if activeInterruptRe.MatchString(l) || brailleSpinnerRe.MatchString(l) {
+			return true
+		}
+		if activeGlyphRe.MatchString(l) {
+			if completedTurnRe.MatchString(l) && !strings.Contains(l, "…") && !strings.Contains(l, "...") {
+				continue
+			}
+			return true
+		}
+		if (strings.HasPrefix(l, "•") || strings.HasPrefix(l, "·") || strings.HasPrefix(l, "*")) &&
+			activeWorkingVerb.MatchString(l) && (strings.Contains(l, "…") || strings.Contains(l, "...")) {
+			return true
+		}
+	}
+	return false
+}
+
+// screenLooksIdle reports whether a pane's screen positively shows an idle
+// prompt or shortcut footer with no dialog and no active working cue.
+func screenLooksIdle(screen string) bool {
+	if strings.TrimSpace(screen) == "" {
+		return false
+	}
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) {
+		return false
+	}
+	for _, l := range bottomNonEmptyLines(screen, 8) {
+		if idlePromptLineRe.MatchString(l) || idleFooterLineRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// routerWorkingIsStale verifies whether herdr's "working" status on the router
+// pane is stale (e.g. a leftover title spinner) by checking two identical,
+// positively idle detection screens after staleWorkingAfter.
+func (sp *Super) routerWorkingIsStale(ctx context.Context, pane string) bool {
+	if pane == "" || sp == nil || sp.s == nil || sp.s.herdr == nil {
+		return false
+	}
+	now := time.Now()
+	watchdogState.Lock()
+	if watchdogState.routerWorkingPane != pane || watchdogState.routerWorkingSince.IsZero() {
+		watchdogState.routerWorkingPane = pane
+		watchdogState.routerWorkingSince = now
+		watchdogState.routerIdleScreen = ""
+		watchdogState.routerIdleCheckedAt = time.Time{}
+		watchdogState.routerStaleWorking = false
+		watchdogState.Unlock()
+		return false
+	}
+	if now.Sub(watchdogState.routerWorkingSince) < staleWorkingAfter {
+		watchdogState.Unlock()
+		return false
+	}
+	if !watchdogState.routerIdleCheckedAt.IsZero() && now.Sub(watchdogState.routerIdleCheckedAt) < staleWorkingPoll {
+		stale := watchdogState.routerStaleWorking
+		watchdogState.Unlock()
+		return stale
+	}
+	watchdogState.routerIdleCheckedAt = now
+	prev := watchdogState.routerIdleScreen
+	watchdogState.Unlock()
+
+	res, err := sp.s.herdr.Read(ctx, pane, "detection", "text", 0)
+	if err != nil {
+		return false
+	}
+	idle := screenLooksIdle(res.Text)
+	sig := strings.TrimSpace(stripANSI(res.Text))
+	watchdogState.Lock()
+	defer watchdogState.Unlock()
+	if watchdogState.routerWorkingPane != pane {
+		return false
+	}
+	if !idle {
+		watchdogState.routerIdleScreen = ""
+		watchdogState.routerStaleWorking = false
+		return false
+	}
+	if prev != "" && prev == sig {
+		watchdogState.routerStaleWorking = true
+		return true
+	}
+	watchdogState.routerIdleScreen = sig
+	return watchdogState.routerStaleWorking
+}
+
+func (sp *Super) filterWorkingRouterBatch(ctx context.Context, target string, a liveAgent, list []*Trigger) []*Trigger {
+	if target != routerName {
+		return list
+	}
+	if a.Status != "working" {
+		resetRouterWorkingState()
+		return list
+	}
+	if sp.routerWorkingIsStale(ctx, a.Pane) {
+		return list
+	}
+	return fromHuman(list)
+}
+
+func (sp *Super) promptWithStaleFallback(ctx context.Context, target, text string) error {
+	err := sp.s.herdr.Prompt(ctx, target, text)
+	if err == nil || target != routerName {
+		return err
+	}
+	var he *HerdrError
+	if !errors.As(err, &he) || he.Code != "agent_blocked" || !strings.Contains(strings.ToLower(he.Message), "working") {
+		return err
+	}
+	watchdogState.Lock()
+	stale, pane := watchdogState.routerStaleWorking, watchdogState.routerWorkingPane
+	watchdogState.Unlock()
+	if !stale || pane == "" {
+		return err
+	}
+	if derr := sp.s.herdr.PromptPaneDirect(ctx, pane, text); derr == nil {
+		resetRouterWorkingState()
+		return nil
+	}
+	return err
 }
 
 // shouldRestartWedgedRouter tracks when a live router stays not-ready/unknown

@@ -525,10 +525,8 @@ func (sp *Super) tick(parent context.Context) {
 		if a.Status == "blocked" || (!a.Ready && a.Status == "unknown") {
 			continue
 		}
-		if a.Status == "working" && target == routerName {
-			if list = fromHuman(list); len(list) == 0 {
-				continue
-			}
+		if list = sp.filterWorkingRouterBatch(ctx, target, a, list); len(list) == 0 {
+			continue
 		}
 		sp.deliver(ctx, target, list)
 	}
@@ -597,7 +595,7 @@ func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
 	if fresh {
 		sessionStart = sp.sessionStart()
 	}
-	err := sp.s.herdr.Prompt(ctx, target, formatDeliveryPrompt(target, sessionStart, list, words))
+	err := sp.promptWithStaleFallback(ctx, target, formatDeliveryPrompt(target, sessionStart, list, words))
 	var he *HerdrError
 	if err != nil && errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 		return
@@ -884,6 +882,8 @@ func (sp *Super) RestartRouter(ctx context.Context) error {
 			}
 		}
 	}
+	sp.s.herdr.ForgetName(routerName)
+	resetRouterWorkingState()
 	sp.mu.Lock()
 	sp.routerLaunchAt = time.Time{}
 	sp.routerAskedAt = time.Time{}

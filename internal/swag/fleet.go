@@ -193,6 +193,27 @@ func (h *Herdr) persistRunsLocked() {
 	h.saveRuns(cp)
 }
 
+// ForgetName clears cached name→pane mappings for name (e.g. when closing a
+// router or dream workspace) so a subsequent lookup never targets a stale pane.
+func (h *Herdr) ForgetName(name string) {
+	if h == nil || name == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.names, name)
+	changed := false
+	for pane, n := range h.named {
+		if n == name {
+			delete(h.named, pane)
+			changed = true
+		}
+	}
+	if changed {
+		h.persistNamesLocked()
+	}
+	h.mu.Unlock()
+}
+
 func (h *Herdr) persistNamesLocked() {
 	if h.saveNames == nil {
 		return
@@ -600,12 +621,44 @@ func (h *Herdr) Prompt(ctx context.Context, target, text string) error {
 	if h.ScreenAsks(ctx, pane) {
 		return &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
 	}
+	return h.sendBracketedPrompt(ctx, pane, text)
+}
+
+var promptPasteEnterDelay = 300 * time.Millisecond
+
+func (h *Herdr) sendBracketedPrompt(ctx context.Context, pane, text string) error {
 	// Bracketed paste keeps multi-line text in one message.
 	if e := h.Call(ctx, "pane.send_text", map[string]any{"pane_id": pane, "text": "\x1b[200~" + text + "\x1b[201~"}, nil); e != nil {
 		return e
 	}
-	time.Sleep(300 * time.Millisecond)
+	if promptPasteEnterDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(promptPasteEnterDelay):
+		}
+	}
 	return h.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"enter"}}, nil)
+}
+
+// PromptPaneDirect submits text directly to a pane whose screen has been
+// verified idle (e.g. when herdr still reports "working" due to a stale title
+// spinner). It re-reads the screen immediately before sending.
+func (h *Herdr) PromptPaneDirect(ctx context.Context, pane, text string) error {
+	if pane == "" {
+		return &HerdrError{Code: "agent_not_found", Message: "empty pane id"}
+	}
+	res, err := h.Read(ctx, pane, "detection", "text", 0)
+	if err != nil {
+		return err
+	}
+	if screenAsks(res.Text) {
+		return &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+	}
+	if screenLooksActivelyWorking(res.Text) {
+		return &HerdrError{Code: "agent_blocked", Message: "agent is working"}
+	}
+	return h.sendBracketedPrompt(ctx, pane, text)
 }
 
 // ScreenAsks reports whether a pane's screen shows a question with choices.

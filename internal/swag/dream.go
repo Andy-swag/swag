@@ -538,6 +538,7 @@ func (sp *Super) closeWorkspaces(ctx context.Context, label string) {
 			sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": ws.ID}, nil)
 		}
 	}
+	sp.s.herdr.ForgetName(label)
 }
 
 // writeDreamInput condenses what happened since the last dream into dream/input.md.

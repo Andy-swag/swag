@@ -405,6 +405,17 @@
     if (btn) btn.textContent = drawer.wide ? "收窄抽屉" : "50/50 宽屏";
   }
 
+  const ACK_PREFIX_RE = /^(?:(?:收到|好的|好哒|好滴|明白|了解|知道了|没问题|可以|行|嗯+|ok|okay|got\s+it|sure|sounds\s+good|thanks|thank\s+you|thx|roger|copy)\s*[，,。!！:：;；\s]+)+/i;
+  const CONTRAST_RE = /^(?:但是|不过|但|然而|可是|but\b|however\b|though\b)/i;
+
+  function cleanTopicTitle(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    const stripped = s.replace(ACK_PREFIX_RE, "").trim();
+    if (stripped && !CONTRAST_RE.test(stripped)) return stripped.slice(0, 48);
+    return s.slice(0, 48);
+  }
+
   function renderTopic(scrollBottom = false) {
     if (!drawer.open || !drawer.el || !ctx) return;
     const entries = ctx.chatEntries();
@@ -416,7 +427,7 @@
       return;
     }
     drawer.rootId = root.id;
-    const title = ctx.plainLine(root.text || "").slice(0, 48) || "话题专注视图";
+    const title = cleanTopicTitle(ctx.plainLine(root.text || "")) || "话题专注视图";
     drawer.el.querySelector("#td-title").textContent = title;
     const wList = [...workers].filter(Boolean);
     drawer.el.querySelector("#td-meta").textContent = `${items.length} 条记录` + (wList.length ? ` · 涉及 ${wList.join("、")}` : "");

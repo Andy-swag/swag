@@ -86,14 +86,95 @@ func withBypass(args []string, kind string, ask bool) []string {
 
 func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
+const (
+	modelCacheTTL     = 10 * time.Minute
+	modelProbeTimeout = 25 * time.Second
+)
+
 var modelCache = struct {
 	sync.Mutex
-	m map[string]modelMark
-}{m: map[string]modelMark{}}
+	m        map[string]modelMark
+	inflight map[string]*modelFlight
+}{
+	m:        map[string]modelMark{},
+	inflight: map[string]*modelFlight{},
+}
 
 type modelMark struct {
 	at   time.Time
 	info *ModelInfo
+}
+
+type modelFlight struct {
+	done chan struct{}
+	info *ModelInfo
+}
+
+func (s *Server) probeModels(ctx context.Context, kind string) *ModelInfo {
+	info := &ModelInfo{Kind: kind, Efforts: allEfforts}
+	switch kind {
+	case "claude":
+		s.claudeModels(info)
+	case "codex":
+		s.codexModels(ctx, info)
+	case "agy":
+		s.agyModels(ctx, info)
+	}
+	if info.Models == nil {
+		info.Models = []ModelOpt{}
+	}
+	if info.Efforts == nil {
+		info.Efforts = []string{}
+	}
+	return info
+}
+
+func (s *Server) getModelsCached(ctx context.Context, kind string, refresh bool, probe func(context.Context, string) *ModelInfo) (*ModelInfo, bool) {
+	modelCache.Lock()
+	mk := modelCache.m[kind]
+	if !refresh && mk.info != nil && len(mk.info.Models) > 0 && time.Since(mk.at) <= modelCacheTTL {
+		info := mk.info
+		modelCache.Unlock()
+		return info, true
+	}
+	fl := modelCache.inflight[kind]
+	if fl == nil {
+		fl = &modelFlight{done: make(chan struct{})}
+		modelCache.inflight[kind] = fl
+		go func(fl *modelFlight) {
+			pctx, cancel := context.WithTimeout(context.Background(), modelProbeTimeout)
+			defer cancel()
+			var info *ModelInfo
+			defer func() {
+				if info == nil {
+					info = &ModelInfo{Kind: kind, Models: []ModelOpt{}, Efforts: []string{}}
+				}
+				modelCache.Lock()
+				if len(info.Models) > 0 {
+					modelCache.m[kind] = modelMark{at: time.Now(), info: info}
+					fl.info = info
+				} else if prev := modelCache.m[kind]; prev.info != nil && len(prev.info.Models) > 0 {
+					// Preserve last known-good catalog on transient probe failure.
+					fl.info = prev.info
+				} else {
+					// Never cache an empty catalog so the next request retries immediately.
+					fl.info = info
+				}
+				delete(modelCache.inflight, kind)
+				close(fl.done)
+				modelCache.Unlock()
+			}()
+			info = probe(pctx, kind)
+		}(fl)
+	}
+	modelCache.Unlock()
+
+	select {
+	case <-fl.done:
+		return fl.info, true
+	case <-ctx.Done():
+		return nil, false
+	}
 }
 
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
@@ -106,30 +187,10 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "unknown agent kind"})
 		return
 	}
-	modelCache.Lock()
-	mk := modelCache.m[kind]
-	modelCache.Unlock()
-	if mk.info == nil || time.Since(mk.at) > 10*time.Minute || r.URL.Query().Get("refresh") != "" {
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		defer cancel()
-		info := &ModelInfo{Kind: kind, Efforts: allEfforts}
-		switch kind {
-		case "claude":
-			s.claudeModels(info)
-		case "codex":
-			s.codexModels(ctx, info)
-		case "agy":
-			s.agyModels(ctx, info)
-		}
-		if info.Models == nil {
-			info.Models = []ModelOpt{}
-		}
-		mk = modelMark{at: time.Now(), info: info}
-		modelCache.Lock()
-		modelCache.m[kind] = mk
-		modelCache.Unlock()
+	refresh := r.URL.Query().Get("refresh") != ""
+	if info, ok := s.getModelsCached(r.Context(), kind, refresh, s.probeModels); ok {
+		writeJSON(w, 200, info)
 	}
-	writeJSON(w, 200, mk.info)
 }
 
 // claudeSettings is the part of Claude Code's settings.json that matters here.
@@ -313,7 +374,51 @@ func codexModelList(ctx context.Context, bin string) []ModelOpt {
 	return list
 }
 
-var agyModelRe = regexp.MustCompile(`^(\S+)\t(.+)$`)
+var (
+	agyModelTabRe   = regexp.MustCompile(`^(\S+)\t+(.+)$`)
+	agyModelSpaceRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._/-]{1,119})\s{2,}(.+)$`)
+	agyModelIDRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
+)
+
+func isValidAgyModelID(id string) bool {
+	if id == "" || strings.HasSuffix(id, ":") || !agyModelIDRe.MatchString(id) {
+		return false
+	}
+	switch strings.ToLower(id) {
+	case "id", "model", "name", "error", "warning":
+		return false
+	}
+	return true
+}
+
+func parseAgyModels(raw string) []ModelOpt {
+	cleaned := strings.ReplaceAll(stripANSI(raw), "\r\n", "\n")
+	seen := map[string]bool{}
+	var out []ModelOpt
+	for _, l := range strings.Split(cleaned, "\n") {
+		if idx := strings.LastIndexByte(l, '\r'); idx >= 0 {
+			l = l[idx+1:]
+		}
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		m := agyModelTabRe.FindStringSubmatch(l)
+		if m == nil {
+			m = agyModelSpaceRe.FindStringSubmatch(l)
+		}
+		if m == nil {
+			continue
+		}
+		id, label := strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+		if !isValidAgyModelID(id) || label == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, ModelOpt{ID: id, Label: label})
+	}
+	return out
+}
 
 func (s *Server) agyModels(ctx context.Context, info *ModelInfo) {
 	bin := findBin("agy", s.home)
@@ -324,11 +429,7 @@ func (s *Server) agyModels(ctx context.Context, info *ModelInfo) {
 	if err != nil {
 		return
 	}
-	for _, l := range strings.Split(string(out), "\n") {
-		if m := agyModelRe.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
-			info.Models = append(info.Models, ModelOpt{ID: m[1], Label: m[2]})
-		}
-	}
+	info.Models = append(info.Models, parseAgyModels(string(out))...)
 }
 
 // findBin locates an agent's program: PATH, the usual install places, then

@@ -3,6 +3,7 @@ package swag
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -355,5 +356,86 @@ func TestStartupBannerGraceExtendedTo45s(t *testing.T) {
 	}
 	if after != before {
 		t.Fatalf("expected no false non-progress event at 30s, got %d new entries", after-before)
+	}
+}
+
+func TestModelCacheNeverPoisonsAndPreservesLastGood(t *testing.T) {
+	s := &Server{}
+	kind := "test-cache-poison"
+	modelCache.Lock()
+	delete(modelCache.m, kind)
+	delete(modelCache.inflight, kind)
+	modelCache.Unlock()
+	defer func() {
+		modelCache.Lock()
+		delete(modelCache.m, kind)
+		delete(modelCache.inflight, kind)
+		modelCache.Unlock()
+	}()
+
+	calls := 0
+	emptyProbe := func(ctx context.Context, k string) *ModelInfo {
+		calls++
+		return &ModelInfo{Kind: k, Models: []ModelOpt{}, Efforts: []string{}}
+	}
+	info, ok := s.getModelsCached(context.Background(), kind, false, emptyProbe)
+	if !ok || len(info.Models) != 0 {
+		t.Fatalf("expected empty first probe, got ok=%v info=%#v", ok, info)
+	}
+	// Second call must retry because empty catalog must NOT be cached.
+	_, _ = s.getModelsCached(context.Background(), kind, false, emptyProbe)
+	if calls != 2 {
+		t.Fatalf("expected empty catalog not cached (2 probe calls), got %d", calls)
+	}
+	// Succeed once, then fail on refresh: last known-good catalog must be preserved.
+	goodProbe := func(ctx context.Context, k string) *ModelInfo {
+		return &ModelInfo{Kind: k, Models: []ModelOpt{{ID: "m-good", Label: "Good"}}, Efforts: allEfforts}
+	}
+	info, ok = s.getModelsCached(context.Background(), kind, false, goodProbe)
+	if !ok || len(info.Models) != 1 || info.Models[0].ID != "m-good" {
+		t.Fatalf("expected good catalog, got %#v", info)
+	}
+	info, ok = s.getModelsCached(context.Background(), kind, true, emptyProbe)
+	if !ok || len(info.Models) != 1 || info.Models[0].ID != "m-good" {
+		t.Fatalf("expected last known-good catalog preserved on transient empty refresh, got %#v", info)
+	}
+}
+
+func TestParseAgyModelsAndScreenIdleDetection(t *testing.T) {
+	raw := "\x1b[1mID\tLABEL\x1b[0m\nmodel-a\tModel A\nmodel-b  Model B\nmodel-a\tDuplicate\nwarning: ignored\n"
+	got := parseAgyModels(raw)
+	if len(got) != 2 || got[0].ID != "model-a" || got[1].ID != "model-b" {
+		t.Fatalf("unexpected parsed models: %#v", got)
+	}
+
+	if !screenLooksActivelyWorking("• Working (12s · esc to interrupt)") {
+		t.Fatal("expected active interrupt cue to be detected as working")
+	}
+	if !screenLooksActivelyWorking("⠋ Thinking...") {
+		t.Fatal("expected braille spinner to be detected as working")
+	}
+	idleScreen := "✻ Worked for 12s\n› Ask Codex to do anything\n? for shortcuts"
+	if screenLooksActivelyWorking(idleScreen) {
+		t.Fatal("completed summary should not look actively working")
+	}
+	if !screenLooksIdle(idleScreen) {
+		t.Fatal("expected prompt + shortcut footer to be detected as idle")
+	}
+}
+
+func TestHerdrForgetName(t *testing.T) {
+	h := &Herdr{
+		names: map[string]string{"swag": "w1:p1@n1"},
+		named: map[string]string{"w1:p1@n1": "swag", "w2:p2@n1": "other"},
+	}
+	h.ForgetName("swag")
+	if _, ok := h.names["swag"]; ok {
+		t.Fatal("expected ForgetName to remove name mapping")
+	}
+	if _, ok := h.named["w1:p1@n1"]; ok {
+		t.Fatal("expected ForgetName to remove pane reverse mapping")
+	}
+	if h.named["w2:p2@n1"] != "other" {
+		t.Fatal("expected ForgetName to preserve unrelated panes")
 	}
 }
