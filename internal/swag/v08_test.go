@@ -439,3 +439,37 @@ func TestHerdrForgetName(t *testing.T) {
 		t.Fatal("expected ForgetName to preserve unrelated panes")
 	}
 }
+
+func TestSortDeliveryTriggersPrioritizesHumanChat(t *testing.T) {
+	now := time.Now()
+	list := []*Trigger{
+		{ID: "t1", Source: "timer", At: now.Add(-3 * time.Minute)},
+		{ID: "t2", Source: "worker", At: now.Add(-2 * time.Minute)},
+		{ID: "t3", Source: "chat", At: now},
+		{ID: "t4", Source: "webhook:feishu", Action: "candidate", At: now.Add(-4 * time.Minute)},
+		{ID: "t5", Source: "chat", At: now.Add(-1 * time.Minute)},
+	}
+	sortDeliveryTriggers(list)
+	got := []string{list[0].ID, list[1].ID, list[2].ID, list[3].ID, list[4].ID}
+	want := []string{"t5", "t3", "t2", "t4", "t1"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("unexpected priority order: got=%v want=%v", got, want)
+		}
+	}
+}
+
+func TestLarkMarkdownTableSpacingAndSubtitle(t *testing.T) {
+	raw := "**结论：全部就绪**\n| 节点 | 状态 |\n| --- | --- |\n| mac | 在线 |\n下一步：继续执行"
+	norm := normalizeLarkMarkdown(raw)
+	if !strings.Contains(norm, "**结论：全部就绪**\n\n| 节点 | 状态 |") {
+		t.Fatalf("expected blank line before GFM table, got:\n%s", norm)
+	}
+	if !strings.Contains(norm, "| mac | 在线 |\n\n下一步：继续执行") {
+		t.Fatalf("expected blank line after GFM table, got:\n%s", norm)
+	}
+	card := larkCard([]notice{{tone: "swag", text: raw}}, "https://example.invalid")
+	if !strings.Contains(card, `"subtitle":{"content":"结论：全部就绪","tag":"plain_text"}`) {
+		t.Fatalf("expected header subtitle in Lark Card 2.0, got:\n%s", card)
+	}
+}

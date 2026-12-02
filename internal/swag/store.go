@@ -307,7 +307,7 @@ func defaultState(home string) *State {
 		},
 		Settings: Settings{
 			RouterKind: "codex", WorkerKind: "codex", WorkerCwd: home,
-			NotifyLevel: "quiet", StallMinutes: 12, ReplyChars: 200,
+			NotifyLevel: "quiet", StallMinutes: 12, ReplyChars: 600,
 			SyncMemoryMirror: true,
 			MachinePolicies: map[string]MachinePolicy{
 				"hub": {DispatchEnabled: true, Group: "hub"},
@@ -491,7 +491,7 @@ func (t *Timer) advance(now time.Time) {
 // Chinese characters as one word, so the length stays the same).
 func (s *Settings) migrateReply() {
 	if s.ReplyChars <= 0 {
-		s.ReplyChars = 200
+		s.ReplyChars = 600
 		if s.ReplyWords > 0 {
 			s.ReplyChars = s.ReplyWords * 2
 		}

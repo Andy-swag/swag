@@ -48,7 +48,7 @@ func TestReplyLen(t *testing.T) {
 	}
 	s = Settings{}
 	s.migrateReply()
-	if s.ReplyChars != 200 {
+	if s.ReplyChars != 600 {
 		t.Fatalf("default = %d", s.ReplyChars)
 	}
 }

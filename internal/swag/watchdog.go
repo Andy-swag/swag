@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -407,9 +408,34 @@ func formatDeliveryPrompt(target, sessionStart string, list []*Trigger, words in
 		b.WriteString("\n")
 	}
 	if target == routerName {
-		fmt.Fprintf(&b, "\nReply with `swag reply`, usually ≤%d characters.", words)
+		fmt.Fprintf(&b, "\nReply with `swag reply` (use structured Markdown — bold conclusion, bullet points or GFM tables for multi-item status; target ≤%d characters for routine updates, longer is fine for detailed reports).", words)
 	}
 	return b.String()
+}
+
+// triggerPriority orders human chat ahead of urgent worker/system events and
+// low-priority background pings so human messages are never starved behind bursts.
+func triggerPriority(t *Trigger) int {
+	if t == nil {
+		return 3
+	}
+	if t.Source == "chat" {
+		return 0
+	}
+	if t.Source == "timer" || t.Action == "candidate" {
+		return 2
+	}
+	return 1
+}
+
+func sortDeliveryTriggers(list []*Trigger) {
+	sort.SliceStable(list, func(i, j int) bool {
+		pi, pj := triggerPriority(list[i]), triggerPriority(list[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return list[i].At.Before(list[j].At)
+	})
 }
 
 func isEmptyPromiseReply(e *Entry) bool {

@@ -268,7 +268,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		}
 		k := larkNoticeKey(n, i)
 		ans, done := answered[k]
-		t := clip(n.text, 1500)
+		t := normalizeLarkMarkdown(clip(n.text, 3600))
 		if n.tone == "blocked" {
 			if ref := reflowTerminalForCard(n.text, 1400); ref != "" {
 				t = ref
@@ -376,16 +376,57 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 	} else if len(unanswered) > 0 && len(answered) > 0 {
 		sum = cardSummary(unanswered)
 	}
+	header := map[string]any{
+		"title":    map[string]string{"tag": "plain_text", "content": title},
+		"template": color,
+	}
+	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title {
+		header["subtitle"] = map[string]string{"tag": "plain_text", "content": sub}
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.Encode(map[string]any{
 		"schema": "2.0",
 		"config": map[string]any{"summary": map[string]string{"content": clip(sum, 60)}},
-		"header": map[string]any{"title": map[string]string{"tag": "plain_text", "content": title}, "template": color},
+		"header": header,
 		"body":   map[string]any{"elements": els},
 	})
 	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// normalizeLarkMarkdown ensures GFM tables are surrounded by blank lines so
+// Feishu Card JSON 2.0 markdown blocks render them reliably alongside prose.
+func normalizeLarkMarkdown(s string) string {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n")
+	if !strings.Contains(s, "|") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	isSep := func(l string) bool {
+		t := strings.TrimSpace(l)
+		return strings.Contains(t, "|") && strings.Contains(t, "-") &&
+			strings.Trim(t, "|-: \t") == ""
+	}
+	out := make([]string, 0, len(lines)+4)
+	for i := 0; i < len(lines); i++ {
+		if strings.Contains(lines[i], "|") && i+1 < len(lines) && isSep(lines[i+1]) {
+			if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+				out = append(out, "")
+			}
+			for i < len(lines) && strings.Contains(lines[i], "|") && strings.TrimSpace(lines[i]) != "" {
+				out = append(out, lines[i])
+				i++
+			}
+			if i < len(lines) && strings.TrimSpace(lines[i]) != "" {
+				out = append(out, "")
+			}
+			i--
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	return strings.Join(out, "\n")
 }
 
 // larkEscape keeps quoted text from being read as card Markdown.

@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -582,7 +581,7 @@ func replace(list []string, from, to string) []string {
 
 // deliver submits all pending triggers for one session as a single prompt.
 func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
-	sort.Slice(list, func(i, j int) bool { return list[i].At.Before(list[j].At) })
+	sortDeliveryTriggers(list)
 	if len(list) > 20 {
 		list = list[:20]
 	}

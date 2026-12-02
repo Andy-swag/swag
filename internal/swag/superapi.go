@@ -590,8 +590,9 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 	if wk.WorkspaceID != "" {
 		s.herdr.Call(r.Context(), "workspace.close", map[string]any{"workspace_id": wk.WorkspaceID}, nil)
 	}
+	s.herdr.ForgetName(wk.Name)
 	sp.mu.Lock()
-	wk.Ended, wk.Status, wk.PaneID = true, "gone", ""
+	wk.Ended, wk.Status, wk.PaneID = true, "stopped", ""
 	for _, th := range sp.st.Threads {
 		th.Subscribers = remove(th.Subscribers, wk.Name)
 	}
