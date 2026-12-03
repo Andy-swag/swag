@@ -2,12 +2,14 @@ package swag
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,17 +44,70 @@ type NodeUsage struct {
 	ByKind  map[string]TokenBucket `json:"by_kind"`
 }
 
-var localUsageCache = struct {
-	sync.Mutex
-	days int
+type usageCacheEntry struct {
 	at   time.Time
 	data NodeUsage
-}{}
+}
+
+var localUsageCache = struct {
+	sync.Mutex
+	byDays map[int]usageCacheEntry
+}{byDays: map[int]usageCacheEntry{}}
+
+type parsedUsageFile struct {
+	modUnix     int64
+	size        int64
+	codex       []codexUsageSlice
+	claudeModel string
+	claudeTok   TokenBucket
+	claudeDay   string
+}
+
+var usageFileCache = struct {
+	sync.RWMutex
+	m map[string]parsedUsageFile
+}{m: map[string]parsedUsageFile{}}
+
+type superUsageCacheEntry struct {
+	at   time.Time
+	resp map[string]any
+}
+
+var superUsageCache = struct {
+	sync.Mutex
+	byDays     map[int]superUsageCacheEntry
+	refreshing map[int]bool
+}{
+	byDays:     map[int]superUsageCacheEntry{},
+	refreshing: map[int]bool{},
+}
+
+var (
+	needleTurnContext = []byte(`"turn_context"`)
+	needleTokenCount  = []byte(`"token_count"`)
+	needleInputTokens = []byte(`"input_tokens"`)
+)
 
 type codexUsageSlice struct {
 	day   string
 	model string
 	tok   TokenBucket
+}
+
+type codexRawUsage struct {
+	InputTokens           int64 `json:"input_tokens"`
+	CachedInputTokens     int64 `json:"cached_input_tokens"`
+	OutputTokens          int64 `json:"output_tokens"`
+	ReasoningOutputTokens int64 `json:"reasoning_output_tokens"`
+	TotalTokens           int64 `json:"total_tokens"`
+}
+
+func usageWindowStart(now time.Time, days int) time.Time {
+	if days <= 0 || days > 90 {
+		days = 7
+	}
+	y, m, d := now.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(days - 1))
 }
 
 func scanCodexRolloutBuckets(path string, cutoff time.Time, fallbackDay string) []codexUsageSlice {
@@ -64,13 +119,13 @@ func scanCodexRolloutBuckets(path string, cutoff time.Time, fallbackDay string) 
 	r := bufio.NewReaderSize(f, 256<<10)
 	model := ""
 	var prev TokenBucket
+	seenFirst := false
 	byKey := map[string]*codexUsageSlice{}
 	var order []string
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
-			s := string(line)
-			if strings.Contains(s, `"turn_context"`) {
+			if bytes.Contains(line, needleTurnContext) {
 				var tc struct {
 					Payload struct {
 						Model string `json:"model"`
@@ -80,23 +135,32 @@ func scanCodexRolloutBuckets(path string, cutoff time.Time, fallbackDay string) 
 					model = tc.Payload.Model
 				}
 			}
-			if strings.Contains(s, `"token_count"`) {
+			if bytes.Contains(line, needleTokenCount) {
 				var ev struct {
 					Timestamp string `json:"timestamp"`
 					Payload   struct {
 						Info *struct {
-							TotalTokenUsage struct {
-								InputTokens           int64 `json:"input_tokens"`
-								CachedInputTokens     int64 `json:"cached_input_tokens"`
-								OutputTokens          int64 `json:"output_tokens"`
-								ReasoningOutputTokens int64 `json:"reasoning_output_tokens"`
-								TotalTokens           int64 `json:"total_tokens"`
-							} `json:"total_token_usage"`
+							TotalTokenUsage codexRawUsage  `json:"total_token_usage"`
+							LastTokenUsage  *codexRawUsage `json:"last_token_usage"`
 						} `json:"info"`
 					} `json:"payload"`
 				}
 				if json.Unmarshal(line, &ev) == nil && ev.Payload.Info != nil {
 					u := ev.Payload.Info.TotalTokenUsage
+					if u.TotalTokens > 0 && !seenFirst {
+						seenFirst = true
+						// Forked/resumed Codex rollouts inherit parent total_token_usage;
+						// subtract inherited baseline so only this file's turns are counted.
+						if lt := ev.Payload.Info.LastTokenUsage; lt != nil && lt.TotalTokens > 0 && u.TotalTokens > lt.TotalTokens {
+							prev = TokenBucket{
+								Input:     max(u.InputTokens-lt.InputTokens, 0),
+								Cached:    max(u.CachedInputTokens-lt.CachedInputTokens, 0),
+								Output:    max(u.OutputTokens-lt.OutputTokens, 0),
+								Reasoning: max(u.ReasoningOutputTokens-lt.ReasoningOutputTokens, 0),
+								Total:     max(u.TotalTokens-lt.TotalTokens, 0),
+							}
+						}
+					}
 					if u.TotalTokens > prev.Total {
 						delta := TokenBucket{
 							Input:     max(u.InputTokens-prev.Input, 0),
@@ -180,7 +244,7 @@ func scanClaudeSessionUsage(path string) (model string, tok TokenBucket) {
 	anon := 0
 	for {
 		line, err := r.ReadBytes('\n')
-		if len(line) > 0 && strings.Contains(string(line), `"input_tokens"`) {
+		if len(line) > 0 && bytes.Contains(line, needleInputTokens) {
 			var ev struct {
 				Message struct {
 					ID    string `json:"id"`
@@ -234,11 +298,85 @@ func scanClaudeSessionUsage(path string) (model string, tok TokenBucket) {
 	return model, tok
 }
 
+type usageFileTask struct {
+	path    string
+	kind    string
+	modUnix int64
+	size    int64
+	day     string
+}
+
+func getOrParseUsageFiles(tasks []usageFileTask) map[string]parsedUsageFile {
+	results := make(map[string]parsedUsageFile, len(tasks))
+	var misses []usageFileTask
+
+	usageFileCache.RLock()
+	for _, t := range tasks {
+		if ent, ok := usageFileCache.m[t.path]; ok && ent.modUnix == t.modUnix && ent.size == t.size {
+			results[t.path] = ent
+		} else {
+			misses = append(misses, t)
+		}
+	}
+	usageFileCache.RUnlock()
+
+	if len(misses) == 0 {
+		return results
+	}
+
+	workers := min(max(runtime.NumCPU(), 2), 4)
+	if len(misses) < workers {
+		workers = len(misses)
+	}
+	parsed := make([]parsedUsageFile, len(misses))
+	jobs := make(chan int, len(misses))
+	for i := range misses {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				t := misses[idx]
+				ent := parsedUsageFile{modUnix: t.modUnix, size: t.size}
+				if t.kind == "codex" {
+					ent.codex = scanCodexRolloutBuckets(t.path, time.Time{}, t.day)
+				} else {
+					ent.claudeModel, ent.claudeTok = scanClaudeSessionUsage(t.path)
+					ent.claudeDay = t.day
+				}
+				parsed[idx] = ent
+			}
+		}()
+	}
+	wg.Wait()
+
+	usageFileCache.Lock()
+	for i, t := range misses {
+		usageFileCache.m[t.path] = parsed[i]
+		results[t.path] = parsed[i]
+	}
+	if len(usageFileCache.m) > 4000 {
+		for k := range usageFileCache.m {
+			if _, err := os.Stat(k); err != nil {
+				delete(usageFileCache.m, k)
+			}
+		}
+	}
+	usageFileCache.Unlock()
+	return results
+}
+
 func scanLocalUsage(home string, days int) NodeUsage {
 	if days <= 0 || days > 90 {
 		days = 7
 	}
-	cutoff := time.Now().AddDate(0, 0, -days)
+	cutoff := usageWindowStart(time.Now(), days)
+	cutoffDay := cutoff.Format("2006-01-02")
 	out := NodeUsage{
 		Days:    days,
 		ByDay:   map[string]TokenBucket{},
@@ -261,6 +399,7 @@ func scanLocalUsage(home string, days int) NodeUsage {
 		out.ByKind[kind] = kb
 	}
 
+	var tasks []usageFileTask
 	codexRoot := envOr("CODEX_HOME", filepath.Join(home, ".codex"))
 	if files, err := filepath.Glob(filepath.Join(codexRoot, "sessions", "*", "*", "*", "rollout-*.jsonl")); err == nil {
 		for _, f := range files {
@@ -268,9 +407,11 @@ func scanLocalUsage(home string, days int) NodeUsage {
 			if err != nil || fi.ModTime().Before(cutoff) {
 				continue
 			}
-			for _, sl := range scanCodexRolloutBuckets(f, cutoff, fi.ModTime().Format("2006-01-02")) {
-				addRec(sl.day, sl.model, "codex", sl.tok)
-			}
+			tasks = append(tasks, usageFileTask{
+				path: f, kind: "codex",
+				modUnix: fi.ModTime().UnixNano(), size: fi.Size(),
+				day: fi.ModTime().Format("2006-01-02"),
+			})
 		}
 	}
 
@@ -281,24 +422,72 @@ func scanLocalUsage(home string, days int) NodeUsage {
 			if err != nil || fi.ModTime().Before(cutoff) {
 				continue
 			}
-			m, t := scanClaudeSessionUsage(f)
-			addRec(fi.ModTime().Format("2006-01-02"), m, "claude", t)
+			tasks = append(tasks, usageFileTask{
+				path: f, kind: "claude",
+				modUnix: fi.ModTime().UnixNano(), size: fi.Size(),
+				day: fi.ModTime().Format("2006-01-02"),
+			})
+		}
+	}
+
+	parsed := getOrParseUsageFiles(tasks)
+	for _, t := range tasks {
+		ent := parsed[t.path]
+		if t.kind == "codex" {
+			var inWin []codexUsageSlice
+			for _, sl := range ent.codex {
+				if sl.day >= cutoffDay {
+					sl.tok.Sessions = 0
+					inWin = append(inWin, sl)
+				}
+			}
+			if len(inWin) > 0 {
+				inWin[len(inWin)-1].tok.Sessions = 1
+				for _, sl := range inWin {
+					addRec(sl.day, sl.model, "codex", sl.tok)
+				}
+			}
+		} else if ent.claudeTok.Total > 0 && ent.claudeDay >= cutoffDay {
+			addRec(ent.claudeDay, ent.claudeModel, "claude", ent.claudeTok)
+		}
+	}
+
+	// Count Antigravity desktop/CLI sessions active in window (stat-only, <2ms).
+	agyBrain := filepath.Join(home, ".gemini", "antigravity", "brain")
+	if entries, err := os.ReadDir(agyBrain); err == nil {
+		agySessions := 0
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			if fi, err := e.Info(); err == nil && !fi.ModTime().Before(cutoff) {
+				agySessions++
+			}
+		}
+		if agySessions > 0 {
+			kb := out.ByKind["antigravity"]
+			kb.Sessions += agySessions
+			out.ByKind["antigravity"] = kb
 		}
 	}
 	return out
 }
 
 func (s *Server) localUsageCached(days int, fresh bool) NodeUsage {
+	if days <= 0 || days > 90 {
+		days = 7
+	}
 	localUsageCache.Lock()
-	if !fresh && localUsageCache.days == days && time.Since(localUsageCache.at) < time.Minute {
-		d := localUsageCache.data
-		localUsageCache.Unlock()
-		return d
+	if !fresh {
+		if ent, ok := localUsageCache.byDays[days]; ok && time.Since(ent.at) < 45*time.Second {
+			localUsageCache.Unlock()
+			return ent.data
+		}
 	}
 	localUsageCache.Unlock()
 	d := scanLocalUsage(s.home, days)
 	localUsageCache.Lock()
-	localUsageCache.days, localUsageCache.at, localUsageCache.data = days, time.Now(), d
+	localUsageCache.byDays[days] = usageCacheEntry{at: time.Now(), data: d}
 	localUsageCache.Unlock()
 	return d
 }
@@ -312,12 +501,12 @@ func (s *Server) nodeUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, u)
 }
 
-func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
-	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
-	if days <= 0 || days > 90 {
-		days = 7
-	}
-	fresh := r.URL.Query().Has("fresh")
+func (s *Server) computeSuperUsage(ctx context.Context, days int, fresh bool) map[string]any {
+	t0 := time.Now()
+	cutoff := usageWindowStart(t0, days)
+	cutoffDay := cutoff.Format("2006-01-02")
+	todayDay := t0.Format("2006-01-02")
+
 	machines := s.herdr.Machines()
 	type machResult struct {
 		name string
@@ -342,7 +531,7 @@ func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
 				q += "&fresh=1"
 			}
 			var u NodeUsage
-			cctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+			cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			err := s.nodeJSON(cctx, m.ID, "GET", q, nil, &u)
 			cancel()
 			if err != nil {
@@ -354,12 +543,11 @@ func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
 		}(m)
 	}
 
-	total := TokenBucket{}
-	byDay := map[string]TokenBucket{}
+	onlineByMachDay := map[string]map[string]TokenBucket{}
 	byModel := map[string]TokenBucket{}
 	byKind := map[string]TokenBucket{}
-	byMachine := map[string]TokenBucket{}
 	errorsMap := map[string]string{}
+	offlineCached := map[string]bool{}
 
 	for range machines {
 		res := <-ch
@@ -367,13 +555,13 @@ func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
 			errorsMap[res.name] = res.err
 			continue
 		}
-		total.add(res.u.Total)
-		byMachine[res.name] = res.u.Total
-		for k, v := range res.u.ByDay {
-			b := byDay[k]
-			b.add(v)
-			byDay[k] = b
+		md := map[string]TokenBucket{}
+		for day, v := range res.u.ByDay {
+			if day >= cutoffDay && day <= todayDay {
+				md[day] = v
+			}
 		}
+		onlineByMachDay[res.name] = md
 		for k, v := range res.u.ByModel {
 			b := byModel[k]
 			b.add(v)
@@ -386,28 +574,102 @@ func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Persist daily snapshot into SQLite kv so historical trends survive log rotation.
-	if s.sup != nil && s.sup.db != nil && len(byDay) > 0 {
-		hist := map[string]TokenBucket{}
+	// Persist per-machine daily snapshots in kv('usage_daily_v2') so offline machines
+	// keep consistent history and old pre-fix snapshots are cleanly replaced.
+	mergedByMachDay := map[string]map[string]TokenBucket{}
+	for m, daysMap := range onlineByMachDay {
+		mergedByMachDay[m] = daysMap
+	}
+	if s.sup != nil && s.sup.db != nil {
+		hist := map[string]map[string]TokenBucket{}
 		var raw string
-		if s.sup.db.QueryRow(`SELECT v FROM kv WHERE k='usage_daily'`).Scan(&raw) == nil {
+		if s.sup.db.QueryRow(`SELECT v FROM kv WHERE k='usage_daily_v2'`).Scan(&raw) == nil {
 			_ = json.Unmarshal([]byte(raw), &hist)
 		}
-		for day, v := range byDay {
-			if prev, ok := hist[day]; !ok || v.Total >= prev.Total {
-				hist[day] = v
+		for m, daysMap := range onlineByMachDay {
+			if hist[m] == nil {
+				hist[m] = map[string]TokenBucket{}
+			}
+			for day := range hist[m] {
+				if day >= cutoffDay && day <= todayDay {
+					delete(hist[m], day)
+				}
+			}
+			for day, v := range daysMap {
+				hist[m][day] = v
+			}
+		}
+		pruneDay := t0.AddDate(0, 0, -95).Format("2006-01-02")
+		for m, daysMap := range hist {
+			for day := range daysMap {
+				if day < pruneDay {
+					delete(daysMap, day)
+				}
+			}
+			if len(daysMap) == 0 {
+				delete(hist, m)
 			}
 		}
 		if b, err := json.Marshal(hist); err == nil {
-			_, _ = s.sup.db.Exec(`INSERT INTO kv(k,v) VALUES('usage_daily',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+			_, _ = s.sup.db.Exec(`INSERT INTO kv(k,v) VALUES('usage_daily_v2',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
 		}
-		// Fill any older days within requested window from persisted history.
-		cutoff := time.Now().AddDate(0, 0, -days).Format("2006-01-02")
-		for day, v := range hist {
-			if day >= cutoff && byDay[day].Total < v.Total {
-				byDay[day] = v
+		for m := range errorsMap {
+			if hdays, ok := hist[m]; ok {
+				md := map[string]TokenBucket{}
+				for day, v := range hdays {
+					if day >= cutoffDay && day <= todayDay {
+						md[day] = v
+					}
+				}
+				if len(md) > 0 {
+					mergedByMachDay[m] = md
+					offlineCached[m] = true
+				}
 			}
 		}
+	}
+
+	// Recompute total, byDay, byMachine from the exact same merged source so totals always match.
+	total := TokenBucket{}
+	byDay := map[string]TokenBucket{}
+	byMachine := map[string]TokenBucket{}
+	for m, daysMap := range mergedByMachDay {
+		var mb TokenBucket
+		for day, v := range daysMap {
+			db := byDay[day]
+			db.add(v)
+			byDay[day] = db
+			mb.add(v)
+			total.add(v)
+		}
+		if mb.Total > 0 || mb.Sessions > 0 {
+			byMachine[m] = mb
+		}
+	}
+
+	// Include non-token-log Swag workers (external ACP plugins, agy, etc.) in channel session counts.
+	if s.sup != nil {
+		s.sup.mu.Lock()
+		for _, w := range s.sup.st.Workers {
+			k := strings.ToLower(strings.TrimSpace(w.Kind))
+			if k == "" || k == "codex" || k == "claude" {
+				continue
+			}
+			ts := w.ReportAt
+			if ts.IsZero() {
+				ts = w.CreatedAt
+			}
+			if ts.IsZero() || ts.Before(cutoff) {
+				continue
+			}
+			if k == "agy" {
+				k = "antigravity"
+			}
+			kb := byKind[k]
+			kb.Sessions++
+			byKind[k] = kb
+		}
+		s.sup.mu.Unlock()
 	}
 
 	dayKeys := make([]string, 0, len(byDay))
@@ -424,17 +686,66 @@ func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, 200, map[string]any{
-		"days":       days,
-		"today":      byDay[time.Now().Format("2006-01-02")],
-		"total":      total,
-		"daily":      daily,
-		"by_machine": byMachine,
-		"by_model":   byModel,
-		"by_kind":    byKind,
-		"pool_stats": poolStatsSnapshot(),
-		"errors":     errorsMap,
-	})
+	return map[string]any{
+		"days":           days,
+		"today":          byDay[todayDay],
+		"total":          total,
+		"daily":          daily,
+		"by_machine":     byMachine,
+		"by_model":       byModel,
+		"by_kind":        byKind,
+		"pool_stats":     poolStatsSnapshot(),
+		"errors":         errorsMap,
+		"offline_cached": offlineCached,
+		"scan_ms":        time.Since(t0).Milliseconds(),
+		"cached_at":      time.Now().Unix(),
+	}
+}
+
+func (s *Server) superUsage(w http.ResponseWriter, r *http.Request) {
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	if days <= 0 || days > 90 {
+		days = 7
+	}
+	fresh := r.URL.Query().Has("fresh")
+
+	if !fresh {
+		superUsageCache.Lock()
+		ent, ok := superUsageCache.byDays[days]
+		age := time.Since(ent.at)
+		if ok && age < 5*time.Minute {
+			resp := ent.resp
+			needBG := age >= 30*time.Second && !superUsageCache.refreshing[days]
+			if needBG {
+				superUsageCache.refreshing[days] = true
+			}
+			superUsageCache.Unlock()
+			if needBG {
+				go func(d int) {
+					defer func() {
+						superUsageCache.Lock()
+						delete(superUsageCache.refreshing, d)
+						superUsageCache.Unlock()
+					}()
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					res := s.computeSuperUsage(ctx, d, false)
+					superUsageCache.Lock()
+					superUsageCache.byDays[d] = superUsageCacheEntry{at: time.Now(), resp: res}
+					superUsageCache.Unlock()
+				}(days)
+			}
+			writeJSON(w, 200, resp)
+			return
+		}
+		superUsageCache.Unlock()
+	}
+
+	resp := s.computeSuperUsage(r.Context(), days, fresh)
+	superUsageCache.Lock()
+	superUsageCache.byDays[days] = superUsageCacheEntry{at: time.Now(), resp: resp}
+	superUsageCache.Unlock()
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) superArchive(w http.ResponseWriter, r *http.Request) {

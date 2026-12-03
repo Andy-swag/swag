@@ -355,6 +355,29 @@ func TestCodexUsagePerTurnModelAndWindowAttribution(t *testing.T) {
 	}
 }
 
+func TestCodexUsageForkedSessionBaselineAndWindow(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout-forked.jsonl")
+	day := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	lines := []string{
+		`{"timestamp":"` + day.Format(time.RFC3339) + `","type":"turn_context","payload":{"model":"gpt-6.1-sol"}}`,
+		`{"timestamp":"` + day.Add(time.Minute).Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1500300000,"cached_input_tokens":1480200000,"output_tokens":3800500,"total_tokens":1504100500},"last_token_usage":{"input_tokens":300000,"cached_input_tokens":200000,"output_tokens":500,"total_tokens":300500}}}}`,
+		`{"timestamp":"` + day.Add(2*time.Minute).Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1500700000,"cached_input_tokens":1480500000,"output_tokens":3801500,"total_tokens":1504501500},"last_token_usage":{"input_tokens":400000,"cached_input_tokens":300000,"output_tokens":1000,"total_tokens":401000}}}}`,
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := scanCodexRolloutBuckets(p, time.Time{}, "2026-12-01")
+	if len(got) != 1 || got[0].tok.Total != 701500 || got[0].tok.Input != 700000 || got[0].tok.Cached != 500000 || got[0].tok.Output != 1500 {
+		t.Fatalf("forked session baseline leaked into usage: %+v", got)
+	}
+
+	now := time.Date(2026, 12, 4, 0, 15, 0, 0, time.Local)
+	start := usageWindowStart(now, 7)
+	if start.Format("2006-01-02") != "2026-11-28" || start.Hour() != 0 || start.Minute() != 0 {
+		t.Fatalf("expected 7 calendar days starting 2026-11-28 00:00, got %s", start.Format(time.RFC3339))
+	}
+}
+
 func TestDreamFailureStreakResetsNextDay(t *testing.T) {
 	dreamRecordSuccess()
 	t.Cleanup(dreamRecordSuccess)

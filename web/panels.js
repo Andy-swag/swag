@@ -94,7 +94,13 @@
 
   async function renderUsage(body, api, esc, toast, days = 7, fresh = false) {
     const gen = body._autoGen;
-    body.innerHTML = `<p class="panel-intro">正在聚合所有在线机器的 Token 使用数据…</p>`;
+    const refBtn = body.querySelector("[data-usage-refresh]");
+    if (refBtn) {
+      refBtn.disabled = true;
+      refBtn.textContent = "刷新中…";
+    } else {
+      body.innerHTML = `<p class="panel-intro">正在聚合所有在线机器的 Token 使用数据…</p>`;
+    }
     let u;
     try {
       u = await api(`/api/super/usage?days=${days}${fresh ? "&fresh=1" : ""}`);
@@ -111,37 +117,50 @@
     const modelRows = Object.entries(u.by_model || {}).sort((a, b) => (b[1].total || 0) - (a[1].total || 0));
     const poolRows = Object.entries(u.pool_stats || {});
     const errs = Object.entries(u.errors || {});
+    const offlineCached = u.offline_cached || {};
 
-    const barRow = (label, b, maxVal) => {
+    const netIn = (b) => Math.max(0, (b.input || 0) - (b.cached || 0));
+    const kindLabels = { codex: "Codex", claude: "Claude", antigravity: "Antigravity" };
+    const fmtKind = (k) => kindLabels[k] || (k ? k.charAt(0).toUpperCase() + k.slice(1) : "");
+    const kindEntries = Object.entries(u.by_kind || {})
+      .filter(([, v]) => (v.sessions || 0) > 0 || (v.total || 0) > 0)
+      .sort((a, b) => (b[1].sessions || 0) - (a[1].sessions || 0));
+    const totalSessions = kindEntries.reduce((s, [, v]) => s + (v.sessions || 0), 0) || tot.sessions || 0;
+    const kindSummary = kindEntries.length
+      ? kindEntries.map(([k, v]) => `${fmtKind(k)} ${v.sessions || 0}`).join(" · ")
+      : "暂无会话";
+
+    const barRow = (label, b, maxVal, extraTag = "") => {
       const w = Math.max(2, Math.round(((b.total || 0) / Math.max(1, maxVal)) * 100));
       return `<li class="row" style="gap:10px;align-items:center">
-        <span class="mono" style="min-width:130px;font-size:12px">${esc(label)}</span>
+        <span class="mono" style="min-width:130px;font-size:12px">${esc(label)}${extraTag ? ` <span class="muted">${esc(extraTag)}</span>` : ""}</span>
         <div class="grow" style="background:var(--bg-3);border-radius:6px;height:10px;overflow:hidden">
           <div style="width:${w}%;height:100%;background:var(--fg);border-radius:6px"></div>
         </div>
-        <span class="mono" style="min-width:165px;text-align:right;font-size:12px"><b>${fmtTok(b.total)}</b> <span class="muted">(${b.sessions || 0} 会话 · 缓存 ${pct(b.cached, b.input)})</span></span>
+        <span class="mono" style="min-width:210px;text-align:right;font-size:12px"><b>${fmtTok(b.total)}</b> <span class="muted">(净入 ${fmtTok(netIn(b))} · ${b.sessions || 0} 会话 · 缓存 ${pct(b.cached, b.input)})</span></span>
       </li>`;
     };
 
-    body.innerHTML = `<p class="panel-intro">跨机器汇总 Codex 与 Claude 会话日志中的真实 Token 消耗（含缓存命中率），每日汇总自动持久化到 Hub SQLite，便于观察成本与优化模型分级。</p>
-      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+    body.innerHTML = `<p class="panel-intro">跨机器汇总近 ${days} 个自然日的 Token 消耗（区分净新增输入与缓存命中，已去重分叉/续聊历史基线），并纳入全渠道活跃会话数；按机器每日快照持久化到 Hub SQLite。</p>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
         <div class="seg">
           <button type="button" data-usage-days="7" class="${days === 7 ? "on" : ""}">近 7 天</button>
           <button type="button" data-usage-days="30" class="${days === 30 ? "on" : ""}">近 30 天</button>
         </div>
         <button type="button" class="btn small" data-usage-refresh="${days}">刷新</button>
-        ${errs.length ? `<span class="muted" style="font-size:12px">离线/跳过：${esc(errs.map(([k, v]) => `${k}(${v})`).join("、"))}</span>` : ""}
+        ${typeof u.scan_ms === "number" ? `<span class="muted" style="font-size:12px">聚合 ${u.scan_ms}ms</span>` : ""}
+        ${errs.length ? `<span class="muted" style="font-size:12px">离线/跳过：${esc(errs.map(([k, v]) => `${k}(${offlineCached[k] ? "离线·已用缓存" : v})`).join("、"))}</span>` : ""}
       </div>
-      <div class="set-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin-bottom:14px">
-        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">今日 Token</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmtTok(tod.total)}</div><div class="muted" style="font-size:11px">输入 ${fmtTok(tod.input)} · 输出 ${fmtTok(tod.output)}</div></div>
-        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">近 ${days} 天总量</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmtTok(tot.total)}</div><div class="muted" style="font-size:11px">输入 ${fmtTok(tot.input)} · 输出 ${fmtTok(tot.output)}</div></div>
+      <div class="set-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px">
+        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">今日 Token</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmtTok(tod.total)}</div><div class="muted" style="font-size:11px">净入 ${fmtTok(netIn(tod))} · 缓存 ${fmtTok(tod.cached)} · 出 ${fmtTok(tod.output)}</div></div>
+        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">近 ${days} 天总量</div><div style="font-size:22px;font-weight:700;margin-top:4px">${fmtTok(tot.total)}</div><div class="muted" style="font-size:11px">净入 ${fmtTok(netIn(tot))} · 缓存 ${fmtTok(tot.cached)} · 出 ${fmtTok(tot.output)}</div></div>
         <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">缓存命中率</div><div style="font-size:22px;font-weight:700;margin-top:4px">${pct(tot.cached, tot.input)}</div><div class="muted" style="font-size:11px">命中 ${fmtTok(tot.cached)} tokens</div></div>
-        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">活跃会话数</div><div style="font-size:22px;font-weight:700;margin-top:4px">${tot.sessions || 0}</div><div class="muted" style="font-size:11px">Codex ${u.by_kind?.codex?.sessions || 0} · Claude ${u.by_kind?.claude?.sessions || 0}</div></div>
+        <div class="card" style="padding:12px"><div class="muted" style="font-size:12px">活跃会话数</div><div style="font-size:22px;font-weight:700;margin-top:4px">${totalSessions}</div><div class="muted" style="font-size:11px">${esc(kindSummary)}</div></div>
       </div>
-      <div class="card"><div class="card-h">按日趋势</div><ul class="rows">${daily.length ? daily.slice().reverse().map((d) => barRow(d.date, d, maxDay)).join("") : `<li class="empty-row">暂无统计数据</li>`}</ul></div>
-      <div class="card"><div class="card-h">按机器分布</div><ul class="rows">${machRows.length ? machRows.map(([k, v]) => barRow(k, v, Math.max(1, machRows[0][1].total))).join("") : `<li class="empty-row">暂无</li>`}</ul></div>
+      <div class="card"><div class="card-h">按日趋势（近 ${days} 个自然日）</div><ul class="rows">${daily.length ? daily.slice().reverse().map((d) => barRow(d.date, d, maxDay)).join("") : `<li class="empty-row">暂无统计数据</li>`}</ul></div>
+      <div class="card"><div class="card-h">按机器分布</div><ul class="rows">${machRows.length ? machRows.map(([k, v]) => barRow(k, v, Math.max(1, machRows[0][1].total), offlineCached[k] ? "(离线·缓存)" : "")).join("") : `<li class="empty-row">暂无</li>`}</ul></div>
       <div class="card"><div class="card-h">按模型分布</div><ul class="rows">${modelRows.length ? modelRows.map(([k, v]) => barRow(k, v, Math.max(1, modelRows[0][1].total))).join("") : `<li class="empty-row">暂无</li>`}</ul></div>
-      <div class="card"><div class="card-h">模型池反代通道</div><ul class="rows">${poolRows.length ? poolRows.map(([id, rt]) => `<li class="row"><span class="mono" style="min-width:110px"><b>${esc(id)}</b></span><span class="grow muted">${rt.requests ? `请求 ${rt.requests} · 成功 ${rt.successes}${rt.failovers ? ` · 切换 ${rt.failovers}` : ""}` : "已启用，尚未有对话走此通道（绑定 swag-pool 后生效）"}${rt.last_error ? " · " + esc(rt.last_error) : ""}</span><span class="mono" style="font-size:12px"><b>${fmtTok(rt.total_tokens || 0)}</b> <span class="muted">tokens</span></span></li>`).join("") : `<li class="empty-row">暂无已启用的反代通道</li>`}</ul></div>`;
+      <div class="card"><div class="card-h">模型池反代通道（Hub 本次运行累计）</div><ul class="rows">${poolRows.length ? poolRows.map(([id, rt]) => `<li class="row"><span class="mono" style="min-width:110px"><b>${esc(id)}</b></span><span class="grow muted">${rt.requests ? `请求 ${rt.requests} · 成功 ${rt.successes}${rt.failovers ? ` · 切换 ${rt.failovers}` : ""}` : "已启用，尚未有对话走此通道（绑定 swag-pool 后生效）"}${rt.last_error ? " · " + esc(rt.last_error) : ""}</span><span class="mono" style="font-size:12px"><b>${fmtTok(rt.total_tokens || 0)}</b> <span class="muted">tokens</span></span></li>`).join("") : `<li class="empty-row">暂无已启用的反代通道</li>`}</ul></div>`;
 
     body.querySelectorAll("[data-usage-days]").forEach((b) => b.addEventListener("click", () => renderUsage(body, api, esc, toast, +b.dataset.usageDays, false)));
     body.querySelector("[data-usage-refresh]")?.addEventListener("click", (e) => renderUsage(body, api, esc, toast, +e.currentTarget.dataset.usageRefresh, true));
