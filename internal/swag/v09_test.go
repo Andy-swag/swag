@@ -65,3 +65,17 @@ func TestIsTransientDeliverErr(t *testing.T) {
 		t.Fatal("agent_blocked should not be treated as transient transport error")
 	}
 }
+
+func TestParseAgyUsageJSON(t *testing.T) {
+	raw := []byte(`{"status":"OK","command":{"data":{"groups":[{"name":"Gemini 4","buckets":[{"name":"5h","remaining_fraction":0.82,"reset_time":"2026-12-03T18:00:00Z"},{"name":"Weekly","remaining_fraction":0.64}]}]}}}`)
+	wins, note := parseAgyUsageJSON(raw)
+	if note != "" || len(wins) != 2 {
+		t.Fatalf("unexpected parseAgyUsageJSON: wins=%#v note=%q", wins, note)
+	}
+	if wins[0].Label != "Gemini 4 · 5h" || int(wins[0].RemainPct) != 82 || wins[0].ResetsAt == 0 {
+		t.Fatalf("unexpected first window: %#v", wins[0])
+	}
+	if wins[1].Label != "Gemini 4 · Weekly" || int(wins[1].RemainPct) != 64 {
+		t.Fatalf("unexpected second window: %#v", wins[1])
+	}
+}

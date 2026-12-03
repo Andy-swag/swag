@@ -447,19 +447,126 @@ func scanLocalQuotas(home string) []SubscriptionQuota {
 				}
 			}
 		}
+		wins, note := probeAgyQuota(home)
+		status := "ready"
+		for _, w := range wins {
+			if w.RemainPct <= 0 {
+				status = "exhausted"
+				break
+			}
+			if w.RemainPct < 20 && status == "ready" {
+				status = "low"
+			}
+		}
+		if len(wins) == 0 && note == "" {
+			note = "未获取到 Gemini 实时窗口余量（展示可用模型族）"
+		}
 		out = append(out, SubscriptionQuota{
 			AccountKey: "agy:gemini",
 			Kind:       "agy",
-			Title:      "Antigravity · Gemini 订阅",
+			Title:      "Antigravity · Gemini",
 			Plan:       "Gemini",
-			Status:     "ready",
-			QuotaNote:  "Gemini/Antigravity 客户端未开放本地剩余百分比接口（展示真实可用模型族）",
+			Status:     status,
+			QuotaNote:  note,
+			Windows:    wins,
 			Models:     detectAgyFamilies(home),
 			Sessions7d: n,
 			LastUsedAt: last,
 		})
 	}
 	return out
+}
+
+func parseAgyUsageJSON(raw []byte) ([]QuotaWindow, string) {
+	trimmed := strings.TrimSpace(string(raw))
+	if idx := strings.IndexByte(trimmed, '{'); idx > 0 {
+		trimmed = trimmed[idx:]
+	}
+	var env struct {
+		Status  string `json:"status"`
+		Error   string `json:"error"`
+		Command *struct {
+			Data *struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Name              string   `json:"name"`
+						Window            string   `json:"window"`
+						RemainingFraction *float64 `json:"remaining_fraction"`
+						ResetTime         string   `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if json.Unmarshal([]byte(trimmed), &env) != nil {
+		return nil, ""
+	}
+	if env.Command == nil || env.Command.Data == nil {
+		if env.Error != "" {
+			return nil, clip(env.Error, 120)
+		}
+		return nil, ""
+	}
+	var out []QuotaWindow
+	for _, g := range env.Command.Data.Groups {
+		gname := strings.TrimSpace(g.Name)
+		for _, b := range g.Buckets {
+			if b.RemainingFraction == nil {
+				continue
+			}
+			rem := *b.RemainingFraction * 100
+			if rem < 0 {
+				rem = 0
+			}
+			if rem > 100 {
+				rem = 100
+			}
+			bname := strings.TrimSpace(b.Name)
+			if bname == "" {
+				bname = strings.TrimSpace(b.Window)
+			}
+			label := bname
+			if gname != "" && bname != "" {
+				label = gname + " · " + bname
+			} else if gname != "" {
+				label = gname
+			}
+			var resetsAt int64
+			if b.ResetTime != "" {
+				if t, err := time.Parse(time.RFC3339, b.ResetTime); err == nil {
+					resetsAt = t.Unix()
+				}
+			}
+			out = append(out, QuotaWindow{
+				Label:     label,
+				UsedPct:   100 - rem,
+				RemainPct: rem,
+				ResetsAt:  resetsAt,
+			})
+		}
+	}
+	return out, ""
+}
+
+func probeAgyQuota(home string) ([]QuotaWindow, string) {
+	bin := findBin("agy", home)
+	if bin == "" {
+		return nil, ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "-p", "/usage", "--output-format", "json").Output()
+	if len(out) > 0 {
+		wins, note := parseAgyUsageJSON(out)
+		if len(wins) > 0 || note != "" {
+			return wins, note
+		}
+	}
+	if err != nil {
+		return nil, ""
+	}
+	return nil, ""
 }
 
 func (s *Server) localQuotasCached(fresh bool) []SubscriptionQuota {

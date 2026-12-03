@@ -90,6 +90,9 @@
     const provs = Array.isArray(latest?.pool?.providers) ? latest.pool.providers.filter((p) => p.enabled) : [];
     const subRows = subs.map((s) => {
       const ws = Array.isArray(s.windows) ? s.windows : [];
+      const tags = !ws.length && Array.isArray(s.models) && s.models.length
+        ? `<div class="qp-tags">${s.models.slice(0, 5).map((m) => `<span class="qp-tag">${esc(m)}</span>`).join("")}</div>`
+        : "";
       const bars = ws.length
         ? ws.map((w) => {
             const pct = Math.max(0, Math.min(100, Math.round(w.remain_percent ?? 0)));
@@ -100,7 +103,7 @@
               <div class="sq-bar"><span class="sq-fill ${t}" style="width:${pct}%"></span></div>
             </div>`;
           }).join("")
-        : `<div class="qp-note">${esc(s.quota_note || (s.status === "ready" ? "已就绪" : s.status || "暂无窗口数据"))}</div>`;
+        : `${tags}<div class="qp-note">${esc(s.quota_note || (s.status === "ready" ? "已就绪" : s.status || "暂无窗口数据"))}</div>`;
       const meta = [s.plan, s.account_label, s.machine].filter(Boolean).join(" · ");
       return `<div class="qp-item">
         <div class="qp-ititle"><span>${esc(s.title || s.kind)}</span>${meta ? `<span class="qp-meta">${esc(meta)}</span>` : ""}</div>
