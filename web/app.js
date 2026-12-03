@@ -1,6 +1,7 @@
 /* Swag — web console + super-agent for herdr. No build step, no framework. */
 (() => {
   "use strict";
+  window.__swagBooted = true; document.getElementById("swag-boot-warn")?.remove();
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
