@@ -1,0 +1,187 @@
+/* Swag — Bottom-left sidebar live quota pill & popover controller */
+(() => {
+  "use strict";
+
+  const REFRESH_MS = 3 * 60 * 1000;
+  const esc = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  let host = null;
+  let pop = null;
+  let open = false;
+  let loading = false;
+  let latest = null;
+  let timer = null;
+
+  function fmtReset(ts) {
+    if (!ts) return "";
+    const ms = ts > 1e12 ? ts : ts * 1000;
+    const diff = ms - Date.now();
+    if (diff <= 0) return "即将重置";
+    const mins = Math.round(diff / 60000);
+    if (mins < 60) return `${mins} 分钟后重置`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs} 小时后重置`;
+    return `${Math.round(hrs / 24)} 天后重置`;
+  }
+
+  function toneOf(pct) {
+    if (pct <= 15) return "bad";
+    if (pct <= 35) return "warn";
+    return "ok";
+  }
+
+  function pickPrimary(data) {
+    const subs = Array.isArray(data?.subscriptions) ? data.subscriptions : [];
+    const withWin = subs
+      .map((s) => {
+        const ws = Array.isArray(s.windows) ? s.windows : [];
+        if (!ws.length) return null;
+        const minW = ws.reduce((a, b) => ((a.remain_percent ?? 100) <= (b.remain_percent ?? 100) ? a : b));
+        return { sub: s, win: minW, pct: Math.max(0, Math.min(100, Math.round(minW.remain_percent ?? 0))) };
+      })
+      .filter(Boolean);
+    if (withWin.length) {
+      withWin.sort((a, b) => a.pct - b.pct);
+      return withWin[0];
+    }
+    const provs = Array.isArray(data?.pool?.providers) ? data.pool.providers.filter((p) => p.enabled) : [];
+    if (provs.length) {
+      const p = provs[0];
+      const rt = p.runtime || {};
+      const pct = typeof rt.quota_pct === "number" ? Math.round(rt.quota_pct) : (p.cooling ? 0 : 100);
+      return { sub: { title: p.label || p.id || "Pool", kind: "pool" }, win: { label: "通道" }, pct };
+    }
+    return null;
+  }
+
+  function renderPill() {
+    if (!host) return;
+    const subs = Array.isArray(latest?.subscriptions) ? latest.subscriptions : [];
+    const provs = Array.isArray(latest?.pool?.providers) ? latest.pool.providers.filter((p) => p.enabled) : [];
+    if (!subs.length && !provs.length) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    const pri = pickPrimary(latest);
+    const label = pri ? (pri.sub.title || pri.sub.kind || "额度") : "账号额度";
+    const pct = pri ? pri.pct : null;
+    const tone = pct === null ? "ok" : toneOf(pct);
+    const right = pct === null ? `${subs.length} 项` : `剩 ${pct}%`;
+    const bar = pct === null ? "" : `<div class="sq-bar"><span class="sq-fill ${tone}" style="width:${pct}%"></span></div>`;
+    host.innerHTML = `<button type="button" class="sq-btn${open ? " is-open" : ""}" id="sq-toggle" aria-expanded="${open}" title="查看模型额度与重置时间">
+      <div class="sq-row"><span class="sq-dot ${tone}"></span><span class="sq-name">${esc(label)}</span><span class="sq-val ${tone}">${esc(right)}</span></div>
+      ${bar}
+    </button>`;
+    host.querySelector("#sq-toggle")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePop(!open);
+    });
+  }
+
+  function renderPop() {
+    if (!pop) return;
+    if (!open) {
+      pop.hidden = true;
+      return;
+    }
+    const subs = Array.isArray(latest?.subscriptions) ? latest.subscriptions : [];
+    const provs = Array.isArray(latest?.pool?.providers) ? latest.pool.providers.filter((p) => p.enabled) : [];
+    const subRows = subs.map((s) => {
+      const ws = Array.isArray(s.windows) ? s.windows : [];
+      const bars = ws.length
+        ? ws.map((w) => {
+            const pct = Math.max(0, Math.min(100, Math.round(w.remain_percent ?? 0)));
+            const t = toneOf(pct);
+            const reset = fmtReset(w.resets_at);
+            return `<div class="qp-win">
+              <div class="qp-whead"><span>${esc(w.label || "窗口")}</span><span class="sq-val ${t}">剩 ${pct}%${reset ? ` · ${esc(reset)}` : ""}</span></div>
+              <div class="sq-bar"><span class="sq-fill ${t}" style="width:${pct}%"></span></div>
+            </div>`;
+          }).join("")
+        : `<div class="qp-note">${esc(s.quota_note || (s.status === "ready" ? "已就绪" : s.status || "暂无窗口数据"))}</div>`;
+      const meta = [s.plan, s.account_label, s.machine].filter(Boolean).join(" · ");
+      return `<div class="qp-item">
+        <div class="qp-ititle"><span>${esc(s.title || s.kind)}</span>${meta ? `<span class="qp-meta">${esc(meta)}</span>` : ""}</div>
+        ${bars}
+      </div>`;
+    }).join("");
+
+    const poolRows = provs.map((p) => {
+      const rt = p.runtime || {};
+      const hasPct = typeof rt.quota_pct === "number";
+      const pct = hasPct ? Math.max(0, Math.min(100, Math.round(rt.quota_pct))) : (p.cooling ? 0 : 100);
+      const t = toneOf(pct);
+      const right = hasPct ? `剩 ${pct}%` : (p.cooling ? "限流冷却" : "在线");
+      return `<div class="qp-item">
+        <div class="qp-ititle"><span>${esc(p.label || p.id)}</span><span class="sq-val ${t}">${esc(right)}</span></div>
+        <div class="sq-bar"><span class="sq-fill ${t}" style="width:${pct}%"></span></div>
+      </div>`;
+    }).join("");
+
+    pop.hidden = false;
+    pop.innerHTML = `<div class="qp-head">
+        <strong>模型额度</strong>
+        <button type="button" class="btn ghost small" id="qp-refresh" ${loading ? "disabled" : ""}>${loading ? "刷新中…" : "刷新"}</button>
+      </div>
+      <div class="qp-body">${subRows}${poolRows || (!subRows ? '<div class="qp-note">暂无可用额度数据</div>' : "")}</div>`;
+    pop.querySelector("#qp-refresh")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      loadQuota(true);
+    });
+  }
+
+  function togglePop(next) {
+    open = next;
+    renderPill();
+    renderPop();
+  }
+
+  async function loadQuota(fresh = false) {
+    if (loading) return;
+    loading = true;
+    if (open) renderPop();
+    try {
+      const r = await fetch(`/api/super/quota${fresh ? "?fresh=1" : ""}`, { credentials: "same-origin" });
+      if (!r.ok) return;
+      latest = await r.json();
+    } catch {
+      // Ignore transient network errors during background poll.
+    } finally {
+      loading = false;
+      renderPill();
+      if (open) renderPop();
+    }
+  }
+
+  function init() {
+    host = document.getElementById("side-quota");
+    if (!host) return;
+    pop = document.createElement("div");
+    pop.className = "quota-pop";
+    pop.id = "quota-pop";
+    pop.hidden = true;
+    document.body.appendChild(pop);
+
+    document.addEventListener("click", (e) => {
+      if (!open) return;
+      if (pop.contains(e.target) || host.contains(e.target)) return;
+      togglePop(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && open) togglePop(false);
+    });
+
+    loadQuota(false);
+    timer = setInterval(() => {
+      if (!document.hidden) loadQuota(false);
+    }, REFRESH_MS);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

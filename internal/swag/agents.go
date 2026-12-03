@@ -24,6 +24,11 @@ func detectAgents(home string) []string {
 			out = append(out, k)
 		}
 	}
+	for _, p := range listAgentPlugins(home) {
+		if pluginBinaryAvailable(p) && !slices.Contains(out, p.ID) {
+			out = append(out, p.ID)
+		}
+	}
 	return out
 }
 
@@ -42,7 +47,7 @@ func parseAgentsHeader(v string) []string {
 	}
 	out := []string{}
 	for _, k := range strings.Split(v, ",") {
-		if k = strings.TrimSpace(k); slices.Contains(agentKinds, k) {
+		if k = strings.TrimSpace(k); k != "" && k != "-" && (slices.Contains(agentKinds, k) || pluginIDRe.MatchString(k)) {
 			out = append(out, k)
 		}
 	}

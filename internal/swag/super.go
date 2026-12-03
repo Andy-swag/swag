@@ -1099,16 +1099,17 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 	if kind == "" {
 		kind = sp.st.Settings.WorkerKind
 	}
-	if _, ok := kinds[kind]; !ok {
+	resolvedKind := resolveAgentKind(sp.s.home, kind)
+	if resolvedKind == "" {
 		sp.mu.Unlock()
-		return nil, nil, fmt.Errorf("unknown kind %q (claude, codex, antigravity)", kind)
+		return nil, nil, fmt.Errorf("unknown kind %q (claude, codex, antigravity, or ~/.swag/agents/*.json)", kind)
 	}
 	// Say so now, while the router can still pick another computer or kind.
 	have := m.Agents
 	if m.Local {
 		have = localAgents(sp.s.home, false)
 	}
-	if have != nil && !slices.Contains(have, kinds[kind]) {
+	if have != nil && !slices.Contains(have, resolvedKind) {
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("%s has no %s installed (it has: %s); pick another computer or kind", m.Name, kind, strings.Join(append(have, "none")[:max(len(have), 1)], ", "))
 	}
@@ -1212,7 +1213,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 			// Reporting back is part of the job; don't make it a permission prompt.
 			args = append(args, "--allowedTools", strings.Join(deckAllow(bin), ","))
 		}
-		pane, ws, err := sp.s.startAgentWithProfile(ctx, m.ID, kinds[kind], name, dir, name, args, authProfile)
+		pane, ws, err := sp.s.startAgentWithProfile(ctx, m.ID, resolvedKind, name, dir, name, args, authProfile)
 		if pane != "" {
 			sp.s.herdr.RememberRun(pane, model, effort)
 		}

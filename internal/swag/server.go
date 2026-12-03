@@ -683,6 +683,9 @@ func (s *Server) startAgentWithProfile(ctx context.Context, machine, herdrKind, 
 	if err := s.agentMissing(machine, herdrKind); err != nil {
 		return "", "", err
 	}
+	if p := findAgentPlugin(s.home, herdrKind); p != nil {
+		return s.startPluginAgent(ctx, machine, p, name, cwd, label, args, authProfile)
+	}
 	s.trustForStart(ctx, machine, herdrKind, cwd, args)
 	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label)
 	if err != nil {

@@ -55,6 +55,10 @@ func modelArgs(kind, model, effort string) []string {
 		if effort != "" {
 			a = append(a, "--effort", effort)
 		}
+	default:
+		if model != "" {
+			a = append(a, "--model", model)
+		}
 	}
 	return a
 }
@@ -112,13 +116,17 @@ type modelFlight struct {
 
 func (s *Server) probeModels(ctx context.Context, kind string) *ModelInfo {
 	info := &ModelInfo{Kind: kind, Efforts: allEfforts}
-	switch kind {
-	case "claude":
-		s.claudeModels(info)
-	case "codex":
-		s.codexModels(ctx, info)
-	case "agy":
-		s.agyModels(ctx, info)
+	if p := findAgentPlugin(s.home, kind); p != nil {
+		s.pluginModels(ctx, info, p)
+	} else {
+		switch kind {
+		case "claude":
+			s.claudeModels(info)
+		case "codex":
+			s.codexModels(ctx, info)
+		case "agy":
+			s.agyModels(ctx, info)
+		}
 	}
 	if info.Models == nil {
 		info.Models = []ModelOpt{}
@@ -182,7 +190,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	if q == "agy" { // the web app's short name
 		q = "antigravity"
 	}
-	kind := kinds[q]
+	kind := resolveAgentKind(s.home, q)
 	if kind == "" {
 		writeJSON(w, 400, map[string]any{"error": "unknown agent kind"})
 		return
