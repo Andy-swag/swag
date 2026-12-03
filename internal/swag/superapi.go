@@ -268,13 +268,12 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		body.Kind = "antigravity"
 	}
 	resolvedKind := resolveAgentKind(s.home, body.Kind)
-	known := resolvedKind != ""
-	if known && resolvedKind != resolveAgentKind(s.home, st.WorkerKind) {
+	if resolvedKind != "" && resolvedKind != resolveAgentKind(s.home, st.WorkerKind) {
 		hint = append(hint, "--kind "+body.Kind)
 	}
 	// Model choices only differ from the defaults for the default kind.
 	defModel, defEffort := "", ""
-	if !known || resolvedKind == resolveAgentKind(s.home, st.WorkerKind) {
+	if resolvedKind == "" || resolvedKind == resolveAgentKind(s.home, st.WorkerKind) {
 		defModel, defEffort = st.WorkerModel, st.WorkerEffort
 	}
 	if m := strings.TrimSpace(body.Model); m != "" && m != defModel && modelNameRe.MatchString(m) {
