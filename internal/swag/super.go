@@ -1113,6 +1113,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("%s has no %s installed (it has: %s); pick another computer or kind", m.Name, kind, strings.Join(append(have, "none")[:max(len(have), 1)], ", "))
 	}
+	if fbKind, fbModel := quotaFallbackPlugin(sp.s.home, resolvedKind, have); fbKind != "" { kind, resolvedKind, model, effort = fbKind, fbKind, fbModel, "" }
 	if cwd == "" && (m.ID == sp.st.Settings.WorkerMachine || (m.Local && sp.st.Settings.WorkerMachine == "")) {
 		cwd = sp.st.Settings.WorkerCwd
 	}

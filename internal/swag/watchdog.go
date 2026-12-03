@@ -334,8 +334,9 @@ func isWorkerRefusal(w *Worker, summary string) bool {
 // when a lower-tier model or lower reasoning effort stalls or fails to solve a task.
 func nextEscalationHint(w *Worker) string {
 	if w == nil {
-		return "--model tier-standard"
+		return "--role L3-standard"
 	}
+	kind := strings.ToLower(strings.TrimSpace(w.Kind))
 	model, effort := strings.ToLower(strings.TrimSpace(w.Model)), strings.ToLower(strings.TrimSpace(w.Effort))
 	if w.Run != nil {
 		if model == "" {
@@ -344,6 +345,16 @@ func nextEscalationHint(w *Worker) string {
 		if effort == "" {
 			effort = strings.ToLower(strings.TrimSpace(w.Run[1]))
 		}
+	}
+	if kind != "" && kinds[kind] == "" {
+		// External plugin escalation ladder (L1 -> L2 -> L3 -> L4).
+		if strings.Contains(model, "medium") {
+			return "--role L3-standard"
+		}
+		if strings.Contains(model, "high") || strings.Contains(model, "xhigh") {
+			return "--role L4-deep"
+		}
+		return "--role L2-simple"
 	}
 	switch model {
 	case "tier-fast":
@@ -365,7 +376,44 @@ func nextEscalationHint(w *Worker) string {
 	case "high":
 		return "--effort xhigh"
 	}
-	return "--auth-profile swag-pool --model tier-strong"
+	return "--role L4-deep"
+}
+
+// quotaFallbackPlugin checks whether a built-in engine (e.g. agy) has critically
+// low/exhausted cached quota (<15%) and returns an available external ACP plugin
+// on the target machine as a seamless fallback.
+func quotaFallbackPlugin(home, resolvedKind string, machineAgents []string) (string, string) {
+	if resolvedKind != "agy" {
+		return "", ""
+	}
+	localQuotaCache.Lock()
+	cached := append([]SubscriptionQuota(nil), localQuotaCache.list...)
+	localQuotaCache.Unlock()
+	low := false
+	for _, s := range cached {
+		if s.Kind != "agy" {
+			continue
+		}
+		if s.Status == "exhausted" {
+			low = true
+			break
+		}
+		for _, w := range s.Windows {
+			if w.RemainPct < 15 {
+				low = true
+				break
+			}
+		}
+	}
+	if !low {
+		return "", ""
+	}
+	for _, p := range listAgentPlugins(home) {
+		if p.Protocol == "acp" && p.DefaultModel != "" && contains(machineAgents, p.ID) {
+			return p.ID, p.DefaultModel
+		}
+	}
+	return "", ""
 }
 
 func (sp *Super) machineOnline(machine string) bool {

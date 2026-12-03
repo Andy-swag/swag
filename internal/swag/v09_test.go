@@ -79,3 +79,15 @@ func TestParseAgyUsageJSON(t *testing.T) {
 		t.Fatalf("unexpected second window: %#v", wins[1])
 	}
 }
+
+func TestCrossChannelEscalationLadder(t *testing.T) {
+	if got := nextEscalationHint(&Worker{Kind: "ext-fast"}); got != "--role L2-simple" {
+		t.Fatalf("expected L1->L2 escalation, got %q", got)
+	}
+	if got := nextEscalationHint(&Worker{Kind: "ext-acp", Model: "m-medium"}); got != "--role L3-standard" {
+		t.Fatalf("expected L2->L3 escalation, got %q", got)
+	}
+	if got := nextEscalationHint(&Worker{Kind: "ext-acp", Model: "m-high"}); got != "--role L4-deep" {
+		t.Fatalf("expected L3->L4 escalation, got %q", got)
+	}
+}

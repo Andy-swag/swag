@@ -632,7 +632,7 @@ func probeAgyDesktopQuota() []QuotaWindow {
 			}
 		}
 		out = append(out, QuotaWindow{
-			Label:     fam + " 周期额度",
+			Label:     fam + " · 5h",
 			UsedPct:   100 - rem,
 			RemainPct: rem,
 			ResetsAt:  resetsAt,
