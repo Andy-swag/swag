@@ -418,18 +418,20 @@ func scanLocalQuotas(home string) []SubscriptionQuota {
 				}
 			}
 		}
-		out = append(out, SubscriptionQuota{
-			AccountKey: "claude:local",
-			Kind:       "claude",
-			Title:      "Claude Code",
-			Plan:       "CLI",
-			Status:     "ready",
-			QuotaNote:  "Claude CLI 未开放本地剩余百分比接口",
-			Sessions7d: n,
-			LastUsedAt: last,
-		})
+		if n > 0 || isFile(filepath.Join(home, ".claude", ".credentials.json")) {
+			out = append(out, SubscriptionQuota{
+				AccountKey: "claude:local",
+				Kind:       "claude",
+				Title:      "Claude Code",
+				Plan:       "CLI",
+				Status:     "ready",
+				QuotaNote:  "Claude CLI 未开放本地剩余百分比接口",
+				Sessions7d: n,
+				LastUsedAt: last,
+			})
+		}
 	}
-	if findBin("agy", home) != "" {
+	if findBin("agy", home) != "" || agyDesktopServer() != nil {
 		brain := filepath.Join(home, ".gemini", "antigravity", "brain")
 		entries, _ := os.ReadDir(brain)
 		n := 0
@@ -474,6 +476,7 @@ func scanLocalQuotas(home string) []SubscriptionQuota {
 			LastUsedAt: last,
 		})
 	}
+	out = append(out, probePluginQuotas(home)...)
 	return out
 }
 
@@ -549,12 +552,104 @@ func parseAgyUsageJSON(raw []byte) ([]QuotaWindow, string) {
 	return out, ""
 }
 
+func probeAgyDesktopQuota() []QuotaWindow {
+	ls := agyDesktopServer()
+	if ls == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://"+ls.addr+agyService+"GetUserStatus", strings.NewReader("{}"))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set("X-Codeium-Csrf-Token", ls.csrf)
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 2500 * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil
+	}
+	var body struct {
+		UserStatus struct {
+			CascadeModelConfigData struct {
+				ClientModelConfigs []struct {
+					Label     string `json:"label"`
+					QuotaInfo struct {
+						RemainingFraction *float64 `json:"remainingFraction"`
+						ResetTime         string   `json:"resetTime"`
+					} `json:"quotaInfo"`
+				} `json:"clientModelConfigs"`
+			} `json:"cascadeModelConfigData"`
+		} `json:"userStatus"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+		return nil
+	}
+	type groupKey struct {
+		family string
+		reset  string
+	}
+	seen := map[groupKey]bool{}
+	var out []QuotaWindow
+	for _, m := range body.UserStatus.CascadeModelConfigData.ClientModelConfigs {
+		if m.QuotaInfo.RemainingFraction == nil {
+			continue
+		}
+		fam := "Gemini"
+		low := strings.ToLower(m.Label)
+		switch {
+		case strings.Contains(low, "claude"):
+			fam = "Claude"
+		case strings.Contains(low, "gemini 4"):
+			fam = "Gemini 4"
+		case strings.Contains(low, "gemini"):
+			fam = "Gemini"
+		default:
+			continue
+		}
+		gk := groupKey{family: fam, reset: m.QuotaInfo.ResetTime}
+		if seen[gk] {
+			continue
+		}
+		seen[gk] = true
+		rem := *m.QuotaInfo.RemainingFraction * 100
+		if rem < 0 {
+			rem = 0
+		}
+		if rem > 100 {
+			rem = 100
+		}
+		var resetsAt int64
+		if m.QuotaInfo.ResetTime != "" {
+			if t, err := time.Parse(time.RFC3339, m.QuotaInfo.ResetTime); err == nil {
+				resetsAt = t.Unix()
+			}
+		}
+		out = append(out, QuotaWindow{
+			Label:     fam + " 周期额度",
+			UsedPct:   100 - rem,
+			RemainPct: rem,
+			ResetsAt:  resetsAt,
+		})
+	}
+	return out
+}
+
 func probeAgyQuota(home string) ([]QuotaWindow, string) {
+	if wins := probeAgyDesktopQuota(); len(wins) > 0 {
+		return wins, ""
+	}
 	bin := findBin("agy", home)
 	if bin == "" {
 		return nil, ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "-p", "/usage", "--output-format", "json").Output()
 	if len(out) > 0 {
@@ -567,6 +662,100 @@ func probeAgyQuota(home string) ([]QuotaWindow, string) {
 		return nil, ""
 	}
 	return nil, ""
+}
+
+func probePluginQuotas(home string) []SubscriptionQuota {
+	var out []SubscriptionQuota
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 1500 * time.Millisecond}
+	for _, p := range listAgentPlugins(home) {
+		if !pluginBinaryAvailable(p) || p.QuotaURL == "" {
+			continue
+		}
+		resp, err := client.Get(p.QuotaURL)
+		if err != nil {
+			continue
+		}
+		var body struct {
+			State  string `json:"state"`
+			Models []struct {
+				Model                string   `json:"model"`
+				State                string   `json:"state"`
+				PercentUsed          *float64 `json:"percentUsed"`
+				EffectiveUsedPercent *float64 `json:"effectiveUsedPercent"`
+				ResetAt              string   `json:"resetAt"`
+			} `json:"models"`
+		}
+		decErr := json.NewDecoder(resp.Body).Decode(&body)
+		resp.Body.Close()
+		if decErr != nil || resp.StatusCode != 200 {
+			continue
+		}
+		var wins []QuotaWindow
+		var modelNames []string
+		noLimit := 0
+		for _, m := range body.Models {
+			if m.Model != "" {
+				modelNames = append(modelNames, m.Model)
+			}
+			if m.State == "no_limit" {
+				noLimit++
+			}
+			used := m.EffectiveUsedPercent
+			if used == nil {
+				used = m.PercentUsed
+			}
+			if used != nil {
+				rem := 100 - *used
+				if rem < 0 {
+					rem = 0
+				}
+				if rem > 100 {
+					rem = 100
+				}
+				var resetsAt int64
+				if m.ResetAt != "" {
+					if t, err := time.Parse(time.RFC3339, m.ResetAt); err == nil {
+						resetsAt = t.Unix()
+					}
+				}
+				wins = append(wins, QuotaWindow{
+					Label:     m.Model,
+					UsedPct:   *used,
+					RemainPct: rem,
+					ResetsAt:  resetsAt,
+				})
+			}
+		}
+		note := ""
+		if len(wins) == 0 {
+			if noLimit > 0 {
+				note = "当前通道无硬性周期上限（已就绪）"
+			} else {
+				note = "已在线（暂无周期用量记录）"
+			}
+		}
+		status := "ready"
+		for _, w := range wins {
+			if w.RemainPct <= 0 {
+				status = "exhausted"
+				break
+			}
+			if w.RemainPct < 20 && status == "ready" {
+				status = "low"
+			}
+		}
+		out = append(out, SubscriptionQuota{
+			AccountKey: "plugin:" + p.ID,
+			Kind:       p.ID,
+			Title:      p.Label,
+			Plan:       "ACP",
+			Status:     status,
+			QuotaNote:  note,
+			Windows:    wins,
+			Models:     modelNames,
+		})
+	}
+	return out
 }
 
 func (s *Server) localQuotasCached(fresh bool) []SubscriptionQuota {
@@ -626,6 +815,7 @@ func mergeSubscriptionQuotas(raw []SubscriptionQuota) []SubscriptionQuota {
 			if len(s.Windows) > 0 {
 				cur.Windows = s.Windows
 				cur.Status = s.Status
+				cur.QuotaNote = ""
 			}
 			if s.Credits != "" {
 				cur.Credits = s.Credits
@@ -633,6 +823,7 @@ func mergeSubscriptionQuotas(raw []SubscriptionQuota) []SubscriptionQuota {
 		} else if len(cur.Windows) == 0 && len(s.Windows) > 0 {
 			cur.Windows = s.Windows
 			cur.Status = s.Status
+			cur.QuotaNote = ""
 		}
 		if cur.Credits == "" && s.Credits != "" {
 			cur.Credits = s.Credits

@@ -32,6 +32,7 @@ type AgentPluginSpec struct {
 	Args          []string          `json:"args,omitempty"`
 	Env           map[string]string `json:"env,omitempty"`
 	ModelsCommand []string          `json:"models_command,omitempty"`
+	QuotaURL      string            `json:"quota_url,omitempty"`
 	DefaultModel  string            `json:"default_model,omitempty"`
 	ModelEnv      string            `json:"model_env,omitempty"`
 	ModelFlag     string            `json:"model_flag,omitempty"`
