@@ -267,13 +267,14 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if body.Kind == "agy" { // the composer's name for it
 		body.Kind = "antigravity"
 	}
-	_, known := kinds[body.Kind]
-	if known && kinds[body.Kind] != kinds[st.WorkerKind] {
+	resolvedKind := resolveAgentKind(s.home, body.Kind)
+	known := resolvedKind != ""
+	if known && resolvedKind != resolveAgentKind(s.home, st.WorkerKind) {
 		hint = append(hint, "--kind "+body.Kind)
 	}
 	// Model choices only differ from the defaults for the default kind.
 	defModel, defEffort := "", ""
-	if !known || kinds[body.Kind] == kinds[st.WorkerKind] {
+	if !known || resolvedKind == resolveAgentKind(s.home, st.WorkerKind) {
 		defModel, defEffort = st.WorkerModel, st.WorkerEffort
 	}
 	if m := strings.TrimSpace(body.Model); m != "" && m != defModel && modelNameRe.MatchString(m) {
