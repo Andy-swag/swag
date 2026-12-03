@@ -1104,7 +1104,6 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("unknown kind %q (claude, codex, antigravity, or ~/.swag/agents/*.json)", kind)
 	}
-	// Say so now, while the router can still pick another computer or kind.
 	have := m.Agents
 	if m.Local {
 		have = localAgents(sp.s.home, false)
