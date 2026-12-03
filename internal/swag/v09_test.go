@@ -53,3 +53,15 @@ func TestReadTerminalPromptBracketedPaste(t *testing.T) {
 		t.Fatalf("unexpected bracketed paste read: ok=%v got=%q", ok, got)
 	}
 }
+
+func TestIsTransientDeliverErr(t *testing.T) {
+	if !isTransientDeliverErr(&HerdrError{Code: "machine_offline", Message: "offline"}) {
+		t.Fatal("machine_offline should be transient")
+	}
+	if !isTransientDeliverErr(os.ErrDeadlineExceeded) {
+		t.Fatal("i/o timeout should be transient")
+	}
+	if isTransientDeliverErr(&HerdrError{Code: "agent_blocked", Message: "showing a question"}) {
+		t.Fatal("agent_blocked should not be treated as transient transport error")
+	}
+}

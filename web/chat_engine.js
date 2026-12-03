@@ -560,12 +560,83 @@
     box.innerHTML = html;
   }
 
+  function formatTokens(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v < 0) return "0";
+    if (v < 1000) return String(Math.round(v));
+    const units = [
+      [1e12, "T"],
+      [1e9, "B"],
+      [1e6, "M"],
+      [1e3, "K"],
+    ];
+    for (const [base, suffix] of units) {
+      if (v >= base) {
+        const s = (v / base).toPrecision(3).replace(/\.0+$|(\.\d*[1-9])0+$/, "$1");
+        return s + suffix;
+      }
+    }
+    return String(Math.round(v));
+  }
+
+  function enhanceCodeBlocks(root) {
+    if (!root || !root.querySelectorAll) return;
+    for (const pre of root.querySelectorAll("pre")) {
+      if (pre.parentElement?.classList.contains("md-code-wrap")) continue;
+      const code = pre.querySelector("code");
+      if (!code) continue;
+      const wrap = document.createElement("div");
+      wrap.className = "md-code-wrap";
+      const bar = document.createElement("div");
+      bar.className = "md-code-bar";
+      const lang = code.getAttribute("data-lang") || "text";
+      bar.innerHTML = `<span class="md-code-lang">${lang.replace(/[<>&"]/g, "")}</span><button type="button" class="md-copy-btn" title="复制代码">复制</button>`;
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.appendChild(bar);
+      wrap.appendChild(pre);
+    }
+  }
+
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target?.closest?.(".md-copy-btn");
+    if (!btn) return;
+    const code = btn.closest(".md-code-wrap")?.querySelector("pre > code");
+    if (!code) return;
+    navigator.clipboard?.writeText(code.textContent || "").then(() => {
+      btn.textContent = "已复制";
+      setTimeout(() => { btn.textContent = "复制"; }, 1400);
+    }).catch(() => {});
+  });
+
+  // Auto-enhance any <pre><code> blocks added to chat containers.
+  const _codeMo = typeof MutationObserver === "function"
+    ? new MutationObserver((muts) => {
+        for (const m of muts) {
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1) enhanceCodeBlocks(n);
+          }
+        }
+      })
+    : null;
+  if (_codeMo) {
+    const startCodeMo = () => {
+      if (document.body) {
+        enhanceCodeBlocks(document.body);
+        _codeMo.observe(document.body, { childList: true, subtree: true });
+      }
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startCodeMo);
+    else startCodeMo();
+  }
+
   window.SwagChat = {
     init,
     patchHTML,
     patchAskBox,
     syncAppBadge,
     fileChipLabel,
+    formatTokens,
+    enhanceCodeBlocks,
     updateServerCursor,
     unreadDividerAfter,
     markReadAtBottom,

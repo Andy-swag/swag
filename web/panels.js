@@ -1715,7 +1715,17 @@
           <div class="pool-sec">
             <div class="pool-sec-h"><span>引擎与模型</span></div>
             <div class="pool-form-grid">
-              <label class="pool-field">Agent 引擎<select data-rf="kind">${[["codex", "Codex"], ["claude", "Claude"], ["antigravity", "Antigravity"]].map(([v, l]) => `<option value="${v}" ${(orig.kind || "codex") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+              <label class="pool-field">Agent 引擎<select data-rf="kind">${(() => {
+                const base = [["codex", "Codex"], ["claude", "Claude"], ["antigravity", "Antigravity"]];
+                const seen = new Set(["codex", "claude", "antigravity", "agy"]);
+                for (const m of (state?.machines || [])) {
+                  for (const a of (m.agents || [])) {
+                    if (a && !seen.has(a)) { seen.add(a); base.push([a, a.toUpperCase()]); }
+                  }
+                }
+                if (orig.kind && !seen.has(orig.kind)) base.push([orig.kind, orig.kind.toUpperCase()]);
+                return base.map(([v, l]) => `<option value="${v}" ${(orig.kind || "codex") === v ? "selected" : ""}>${l}</option>`).join("");
+              })()}</select></label>
               <label class="pool-field">模型 / 档位<select data-rf="model" class="mono"><option value="${esc(orig.model || "")}" selected>${esc(orig.model || "默认（读取中…）")}</option></select></label>
               <label class="pool-field">思考强度<select data-rf="effort">${[["", "默认"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "很高"], ["max", "最高"]].map(([v, l]) => `<option value="${v}" ${(orig.effort || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
               <label class="pool-field">凭据方案（Auth Profile）<select data-rf="auth_profile" class="mono"><option value="" ${!orig.auth_profile ? "selected" : ""}>原生默认（不走反代池）</option>${knownProfiles.map((p) => `<option value="${esc(p)}" ${orig.auth_profile === p ? "selected" : ""}>${esc(p === "swag-pool" ? "swag-pool（模型池反代）" : p)}</option>`).join("")}<option value="__custom">其他（手动输入）…</option></select></label>

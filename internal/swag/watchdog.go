@@ -223,8 +223,35 @@ func (sp *Super) filterWorkingRouterBatch(ctx context.Context, target string, a 
 	return fromHuman(list)
 }
 
+// isTransientDeliverErr identifies short-lived transport/reconnect hiccups
+// worth one fast silent retry before deferring cleanly to the next tick.
+func isTransientDeliverErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var he *HerdrError
+	if errors.As(err, &he) && (he.Code == "machine_offline" || he.Code == "herdr_unavailable") {
+		return true
+	}
+	low := strings.ToLower(err.Error())
+	for _, tok := range []string{"eof", "broken pipe", "connection reset", "temporarily unavailable", "i/o timeout"} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 func (sp *Super) promptWithStaleFallback(ctx context.Context, target, text string) error {
 	err := sp.s.herdr.Prompt(ctx, target, text)
+	if err != nil && isTransientDeliverErr(err) {
+		if sleepCtx(ctx, 800*time.Millisecond) == nil {
+			err = sp.s.herdr.Prompt(ctx, target, text)
+		}
+	}
 	if err == nil || target != routerName {
 		return err
 	}

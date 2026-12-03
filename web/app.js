@@ -2258,7 +2258,7 @@
 
   function settingsHTML(r) {
     const s = r.settings;
-    const kindOpts = (v) => [["claude", "Claude", "claude"], ["codex", "Codex", "codex"], ["antigravity", "Antigravity", "agy"]].map(([k, l, g]) => `<option value="${k}" data-glyph="${g}" ${v === k ? "selected" : ""}>${l}</option>`).join("");
+    const kindOpts = (v) => { const base = [["claude", "Claude", "claude"], ["codex", "Codex", "codex"], ["antigravity", "Antigravity", "agy"]]; const seen = new Set(["claude", "codex", "antigravity", "agy"]); for (const m of (state?.machines || [])) for (const a of (m.agents || [])) if (a && !seen.has(a)) { seen.add(a); base.push([a, a.toUpperCase(), a]); } return base.map(([k, l, g]) => `<option value="${k}" data-glyph="${g}" ${v === k ? "selected" : ""}>${l}</option>`).join(""); };
     const modelPick = (who, model, effort) => `
           <label>模型<select name="${who}_model" data-title="模型" data-value="${esc(model || "")}"><option value="${esc(model || "")}" selected>${esc(model || "默认")}</option></select></label>
           <label>思考强度<select name="${who}_effort" data-pick="compact" data-title="思考强度" data-value="${esc(effort || "")}"><option value="${esc(effort || "")}" selected>${esc(EFFORT_LABEL[effort] || effort || "默认")}</option></select></label>`;

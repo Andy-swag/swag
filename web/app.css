@@ -281,6 +281,48 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 .attn .item { background: var(--attn-soft); }
 .tag { font: 500 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 3px 5px; }
 
+.md-code-wrap {
+  margin: 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2, rgba(127, 127, 127, 0.06));
+  overflow: hidden;
+}
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--fg-2, inherit);
+  opacity: 0.85;
+}
+.md-code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+.md-copy-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.md-copy-btn:hover {
+  background: rgba(127, 127, 127, 0.14);
+}
+.md-code-wrap > pre {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
 .side-quota {
   padding: 6px 10px 4px;
   border-top: 1px solid var(--line);
