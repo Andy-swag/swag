@@ -237,7 +237,7 @@ func TestLarkCardPartialUpdatePreservesOtherItems(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected card state lookup by entryID e202")
 	}
-	for _, want := range []string{"Swag · 已确认", `"template":"green"`, "已确认：「批准」", "已确认：「派人写」"} {
+	for _, want := range []string{`"title":{"content":"已确认"`, `"template":"green"`, "已确认：「批准」", "已确认：「派人写」"} {
 		if !strings.Contains(afterSecond, want) {
 			t.Fatalf("after second confirm missing %q in:\n%s", want, afterSecond)
 		}
@@ -303,7 +303,7 @@ fi
 		t.Fatal(err)
 	}
 	got := string(b)
-	for _, want := range []string{"--message-id\nom_msg_999", "Swag · 已确认", "已在 Swag 回复：同意发布", `\"template\":\"green\"`} {
+	for _, want := range []string{"--message-id\nom_msg_999", `\"title\":{\"content\":\"已确认\"`, "已在 Swag 回复：同意发布", `\"template\":\"green\"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("patch log missing %q:\n%s", want, got)
 		}

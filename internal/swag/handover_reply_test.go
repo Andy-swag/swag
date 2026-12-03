@@ -228,7 +228,7 @@ func TestLarkNotifyOptionsInQuietMode(t *testing.T) {
 		t.Fatal("reply with options did not notify")
 	}
 	got := string(b)
-	for _, want := range []string{`"template":"orange"`, "Swag · 需要你", "可选：「修并升级」 · 「先只改本地」"} {
+	for _, want := range []string{`"template":"orange"`, `"title":{"content":"需要你"`, "可选：「修并升级」 · 「先只改本地」"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}
@@ -336,7 +336,7 @@ func TestLarkNotifyCheckInQuietMode(t *testing.T) {
 		t.Fatal("reply with --check did not notify in quiet mode")
 	}
 	got := string(b)
-	for _, want := range []string{`"template":"orange"`, "Swag · 需要你", "发现两处异常指标待你过目"} {
+	for _, want := range []string{`"template":"orange"`, `"title":{"content":"需要你"`, "发现两处异常指标待你过目"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)
 		}

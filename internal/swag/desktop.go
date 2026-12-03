@@ -242,14 +242,30 @@ func firstUserLine(path, format string) string {
 
 // ---------------------------------------------------------------- Claude
 
+var claudeDesktopDenied sync.Map // dir -> bool (avoid repeated macOS TCC prompts)
+
 // claudeDesktopDirs are the desktop apps' data directories (the build on a
 // third-party provider keeps its own). Only macOS's layout is known.
 func (s *Server) claudeDesktopDirs() []string {
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" || os.Getenv("SWAG_CLAUDE_DESKTOP") == "0" {
 		return nil
 	}
 	base := filepath.Join(s.home, "Library", "Application Support")
-	return []string{filepath.Join(base, "Claude"), filepath.Join(base, "Claude-3p")}
+	var out []string
+	for _, name := range []string{"Claude", "Claude-3p"} {
+		dir := filepath.Join(base, name)
+		if _, denied := claudeDesktopDenied.Load(dir); denied {
+			continue
+		}
+		if _, err := os.ReadDir(dir); err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				claudeDesktopDenied.Store(dir, true)
+			}
+			continue
+		}
+		out = append(out, dir)
+	}
+	return out
 }
 
 type claudeDesktopJSON struct {

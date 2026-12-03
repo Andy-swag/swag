@@ -233,6 +233,14 @@ func larkCardWithID(ns []notice, link string) (string, string) {
 	return renderLarkCard(ns, link, cid, nil), cid
 }
 
+func trimSwagStatusPrefix(s string) string {
+	s = strings.TrimSpace(s)
+	if rest, ok := strings.CutPrefix(s, "Swag · "); ok {
+		return strings.TrimSpace(rest)
+	}
+	return s
+}
+
 func renderLarkCard(ns []notice, link, cid string, answered map[string]string) string {
 	link = larkJumpURL(link)
 	title, color := "Swag", "default" // plain white: colour only when it needs you
@@ -249,16 +257,16 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		switch {
 		case n.needsYou():
 			remaining++
-			title, color = n.label(), "orange"
+			title, color = trimSwagStatusPrefix(n.label()), "orange"
 		case n.tone == "error" && color != "orange":
-			title, color = n.label(), "red"
+			title, color = trimSwagStatusPrefix(n.label()), "red"
 		}
 	}
 	if len(answered) > 0 {
 		if remaining == 0 {
-			title, color = "Swag · 已确认", "green"
+			title, color = "已确认", "green"
 		} else {
-			title, color = "Swag · 还有 "+strconv.Itoa(remaining)+" 项待确认", "orange"
+			title, color = "还有 "+strconv.Itoa(remaining)+" 项待确认", "orange"
 		}
 	}
 	var els []any
@@ -380,7 +388,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		"title":    map[string]string{"tag": "plain_text", "content": title},
 		"template": color,
 	}
-	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title {
+	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title && trimSwagStatusPrefix(sub) != title {
 		header["subtitle"] = map[string]string{"tag": "plain_text", "content": sub}
 	}
 	var buf bytes.Buffer
