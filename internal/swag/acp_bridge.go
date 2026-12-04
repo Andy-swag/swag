@@ -123,7 +123,7 @@ func runACPBridge(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stdout, "\nerror: %v\n", err)
 		}
-		fmt.Print("\n› ")
+		fmt.Print("\n[swag-turn-done]\n› ")
 	}
 	_ = stdin.Close()
 	_ = cmd.Wait()

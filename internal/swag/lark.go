@@ -392,7 +392,10 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 	if len(ns) == 1 {
 		singleBody = strings.TrimSpace(ns[0].text)
 	}
-	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title && trimSwagStatusPrefix(sub) != title && sub != singleBody {
+	sub := strings.TrimSpace(clip(sum, 60))
+	subTrim := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(sub, "..."), "…"))
+	dupSingle := singleBody != "" && (sub == singleBody || (subTrim != "" && strings.HasPrefix(singleBody, subTrim)))
+	if sub != "" && sub != title && trimSwagStatusPrefix(sub) != title && !dupSingle {
 		header["subtitle"] = map[string]string{"tag": "plain_text", "content": sub}
 	}
 	var buf bytes.Buffer

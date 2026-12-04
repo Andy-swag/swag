@@ -430,7 +430,7 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 			sp.finishDream(ctx, d, false)
 			return
 		}
-		res, err := sp.s.herdr.Read(ctx, d.paneID, "recent_unwrapped", "text", 20)
+		res, err := sp.s.herdr.Read(ctx, d.paneID, "recent_unwrapped", "text", 40)
 		if err != nil {
 			sp.finishDream(ctx, d, d.worked)
 			return
@@ -441,8 +441,9 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 				lastLine = t
 			}
 		}
-		// ACP bridge prints "› " when session/prompt finishes; wait at least 15s after start.
-		if wait > 15*time.Second && (lastLine == "›" || strings.HasSuffix(lastLine, "›")) {
+		turnDone := strings.Contains(res.Text, "[swag-turn-done]") || lastLine == "›" || strings.HasSuffix(lastLine, "›")
+		// ACP bridge prints "[swag-turn-done]\n› " when session/prompt finishes; wait at least 15s after start.
+		if wait > 15*time.Second && turnDone {
 			sp.mu.Lock()
 			if d.idleAt.IsZero() {
 				d.idleAt = time.Now()
