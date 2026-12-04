@@ -79,6 +79,34 @@ type dreamRun struct {
 	blockedAt time.Time
 	told      bool
 	machine   string // "" = hub, otherwise remote node ID
+	kind      string
+	model     string
+	failWhy   string
+}
+
+func resolveFleetAgentKind(s *Server, kind string) string {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		return ""
+	}
+	if s != nil {
+		if k := resolveAgentKind(s.home, kind); k != "" {
+			return k
+		}
+		if s.herdr != nil {
+			for _, m := range s.herdr.Machines() {
+				for _, eng := range m.Agents {
+					if eng == kind {
+						return kind
+					}
+				}
+			}
+		}
+	}
+	if k := kinds[kind]; k != "" {
+		return k
+	}
+	return ""
 }
 
 func (sp *Super) dreaming() bool {
@@ -188,9 +216,16 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 	sp.dream = &dreamRun{at: time.Now(), reason: reason}
 	st := sp.st.Settings
 	kind := st.DreamKind
-	if _, ok := kinds[kind]; !ok {
+	resolvedKind := resolveFleetAgentKind(sp.s, kind)
+	if resolvedKind == "" {
 		kind = st.RouterKind
+		resolvedKind = resolveFleetAgentKind(sp.s, kind)
+		if resolvedKind == "" {
+			resolvedKind = kinds[kind]
+		}
 	}
+	sp.dream.kind = kind
+	sp.dream.model = st.DreamModel
 	args := sp.dreamArgsLocked(kind)
 	dreamMachineWant := strings.TrimSpace(st.DreamMachine)
 	dreamProfile := strings.TrimSpace(st.DreamAuthProfile)
@@ -263,7 +298,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 				log.Printf("dream machine %s offline (falling back to hub)", dreamMachineWant)
 			}
 		}
-		paneID, _, err := sp.s.startAgentWithProfile(bg, targetMachine, kinds[kind], dreamName, workDir, dreamLabel, args, dreamProfile)
+		paneID, _, err := sp.s.startAgentWithProfile(bg, targetMachine, resolvedKind, dreamName, workDir, dreamLabel, args, dreamProfile)
 		if err != nil {
 			var he *HerdrError
 			if !(errors.As(err, &he) && he.Code == "agent_not_ready") {
@@ -308,7 +343,6 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 				return
 			}
 		}
-		dreamRecordSuccess()
 		sp.mu.Lock()
 		if sp.dream != nil {
 			sp.dream.started = true
@@ -343,6 +377,7 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 	sp.mu.Unlock()
 	if !started {
 		if time.Since(d.at) > 5*time.Minute { // the launcher goroutine is stuck
+			d.failWhy = "启动超 5 分钟未就绪"
 			sp.finishDream(ctx, d, false)
 		}
 		return
@@ -376,8 +411,16 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 	switch {
 	case worked && !idleAt.IsZero() && time.Since(idleAt) > 6*time.Second:
 		sp.finishDream(ctx, d, true)
-	case !alive && worked, wait > 25*time.Minute, !worked && !idleAt.IsZero() && time.Since(idleAt) > 2*time.Minute:
+	case !alive && worked:
+		sp.finishDream(ctx, d, true)
+	case wait > 25*time.Minute:
+		if !worked {
+			d.failWhy = "运行超过 25 分钟超时"
+		}
 		sp.finishDream(ctx, d, worked)
+	case !worked && !idleAt.IsZero() && time.Since(idleAt) > 2*time.Minute:
+		d.failWhy = "启动后 2 分钟未开始工作"
+		sp.finishDream(ctx, d, false)
 	}
 }
 
@@ -386,12 +429,14 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if err := sp.pullDreamWork(pctx, d.machine); err != nil {
 			log.Printf("dream pull from %s: %v", d.machine, err)
+			d.failWhy = "回传记忆目录失败"
 			ok = false
 		}
 		cancel()
 	}
 	sp.closeWorkspaces(ctx, dreamLabel)
 	summary, skills, fixes, scripts, wikis := "", "", "", "", ""
+	suppressAlert := false
 	if ok {
 		dreamRecordSuccess()
 		sp.setLastDream(time.Now())
@@ -404,7 +449,8 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 		wikis = dreamLine(journal, dreamWikiPrefix)
 		addDreamProposalTodos(jName, skills, fixes, scripts, wikis)
 	} else if d.reason == "nightly" {
-		_, giveUp := dreamRecordFailure(time.Now(), true)
+		suppress, giveUp := dreamRecordFailure(time.Now(), true)
+		suppressAlert = suppress
 		if giveUp {
 			sp.setLastDream(time.Now())
 		}
@@ -419,7 +465,31 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	syncMirror := ok && sp.st.Settings.SyncMemoryMirror
 	switch {
 	case !ok:
-		sp.addEntryLocked("event", mainThread, "这次整理记忆没有完成，Swag 先醒过来了", "", "error")
+		detail := d.kind
+		if d.model != "" {
+			if detail != "" {
+				detail += "/" + d.model
+			} else {
+				detail = d.model
+			}
+		}
+		if d.failWhy != "" {
+			if detail != "" {
+				detail += "：" + d.failWhy
+			} else {
+				detail = d.failWhy
+			}
+		}
+		msg := "这次整理记忆没有完成，Swag 先醒过来了"
+		if detail != "" {
+			msg = "这次整理记忆没有完成（" + detail + "），Swag 先醒过来了"
+		}
+		if suppressAlert {
+			log.Printf("dream: suppressed repeat failure alert: %s", msg)
+			sp.addEntryLocked("event", mainThread, msg, "", "info")
+		} else {
+			sp.addEntryLocked("event", mainThread, msg, "", "error")
+		}
 	case summary != "":
 		sp.addEntryLocked("event", mainThread, "Swag 醒了。整理记忆："+summary, "", "info")
 	default:

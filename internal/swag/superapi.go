@@ -914,7 +914,7 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if ns.DreamKind != "" {
-			if _, ok := kinds[ns.DreamKind]; !ok {
+			if resolveFleetAgentKind(s, ns.DreamKind) == "" {
 				ns.DreamKind = ""
 			}
 		}

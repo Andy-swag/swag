@@ -388,7 +388,11 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		"title":    map[string]string{"tag": "plain_text", "content": title},
 		"template": color,
 	}
-	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title && trimSwagStatusPrefix(sub) != title {
+	singleBody := ""
+	if len(ns) == 1 {
+		singleBody = strings.TrimSpace(ns[0].text)
+	}
+	if sub := strings.TrimSpace(clip(sum, 60)); sub != "" && sub != title && trimSwagStatusPrefix(sub) != title && sub != singleBody {
 		header["subtitle"] = map[string]string{"tag": "plain_text", "content": sub}
 	}
 	var buf bytes.Buffer
