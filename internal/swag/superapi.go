@@ -230,12 +230,10 @@ func (s *Server) superEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Text    string `json:"text"`
-		Machine string `json:"machine"` // where to dispatch this time, "" = the default
-		Kind    string `json:"kind"`
-		Model   string `json:"model"`
-		Effort  string `json:"effort"`
-		Re      string `json:"re"` // a message of Swag's this answers
+		Text, Machine, Kind, Model, Effort, Re string
+		SourceLabel                            string `json:"source_label"`
+		SourceURL                              string `json:"source_url"`
+		SourceContext                          string `json:"source_context"`
 	}
 	if !decode(w, r, &body) || strings.TrimSpace(body.Text) == "" {
 		if strings.TrimSpace(body.Text) == "" {
@@ -248,8 +246,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	re := sp.deckQuoteLocked(body.Re)
 	if dup := sp.dupRecentUserSayLocked(body.Text, re); dup != nil { sp.mu.Unlock(); writeJSON(w, 200, map[string]any{"entry": dup.ID, "deduped": true}); return }
 	e := sp.addEntryReLocked("user", mainThread, body.Text, "", "", re)
-	// The composer's "派到" chip: a one-off choice the router should honour.
-	text := body.Text
+	text := appendSaySourceContext(body.Text, body.SourceLabel, body.SourceURL, body.SourceContext)
 	if re != nil { // which of your messages they mean: Swag need not guess
 		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text
 	}

@@ -40,3 +40,29 @@ func (s *Server) externalWebBaseURL(seenURL string) string {
 	}
 	return ""
 }
+
+func appendSaySourceContext(text, label, srcURL, srcCtx string) string {
+	label = strings.TrimSpace(label)
+	srcURL = strings.TrimSpace(srcURL)
+	srcCtx = strings.TrimSpace(srcCtx)
+	if label == "" && srcURL == "" && srcCtx == "" {
+		return text
+	}
+	var b strings.Builder
+	b.WriteString(text)
+	b.WriteString("\n\n[Source")
+	if label != "" {
+		b.WriteString(": ")
+		b.WriteString(clip(label, 80))
+	}
+	if srcURL != "" {
+		b.WriteString(" · ")
+		b.WriteString(clip(srcURL, 300))
+	}
+	b.WriteString("]")
+	if srcCtx != "" {
+		b.WriteString("\n")
+		b.WriteString(clip(srcCtx, 3000))
+	}
+	return b.String()
+}
