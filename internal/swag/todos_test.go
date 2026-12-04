@@ -675,6 +675,33 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 		t.Fatalf("expected silent router terminal reply to be surfaced to chat, surfaced=%v entries=%+v", surfaced, sp.st.Entries)
 	}
 
+	// 2f. Tool-only Codex output + wrapped prompt footer must NOT be surfaced as terminal reply;
+	// instead watchdog nudges router to call `swag reply`.
+	toolOnlyLines := []string{
+		"  Reply with swag reply (use structured Markdown — bold conclusion;",
+		"  target ≤1000 characters for routine updates, longer is fine for detailed reports).",
+		"",
+		"• Ran cd ~/Projects/demo; ls -la",
+		"  │ echo ok",
+		"  └ total 60",
+		"    drwx------ 2 user user 4096 Dec 4 02:47 .",
+		"    +9 lines (^t to view transcript)",
+		"  Worked for 35s • 11:49 AM",
+		"› Ask Codex to do anything",
+	}
+	if got := extractTerminalAssistantReply(toolOnlyLines, 1); got != "" {
+		t.Fatalf("expected tool-only output to be ignored, got %q", got)
+	}
+	beforeEntries := len(sp.st.Entries)
+	beforeTrigs := len(sp.st.Triggers)
+	sp.mu.Lock()
+	nudged := sp.surfaceSilentRouterReplyLocked(askedAt, toolOnlyLines, 1)
+	sp.mu.Unlock()
+	if !nudged || len(sp.st.Entries) != beforeEntries || len(sp.st.Triggers) != beforeTrigs+1 {
+		t.Fatalf("expected silent tool-only turn to enqueue watchdog nudge without dumping raw logs, nudged=%v entries=%d/%d trigs=%d/%d",
+			nudged, len(sp.st.Entries), beforeEntries, len(sp.st.Triggers), beforeTrigs)
+	}
+
 	// 3. Orphan open task scan alerts stale unowned quota-audit, skips approval-wait.
 	alerted := sp.checkOrphanOpenTasks(time.Now())
 	if len(alerted) != 1 || alerted[0] != "quota-audit" {

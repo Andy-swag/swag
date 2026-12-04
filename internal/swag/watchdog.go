@@ -57,6 +57,7 @@ var watchdogState = struct {
 	sync.Mutex
 	seenReply           map[string]bool
 	lastPromise         time.Time
+	lastSilentNudge     time.Time
 	orphanSent          map[string]time.Time
 	routerWedgedSince   time.Time
 	lastWedgedRestart   time.Time
@@ -74,6 +75,7 @@ func resetWatchdogState() {
 	watchdogState.Lock()
 	watchdogState.seenReply = map[string]bool{}
 	watchdogState.lastPromise = time.Time{}
+	watchdogState.lastSilentNudge = time.Time{}
 	watchdogState.orphanSent = map[string]time.Time{}
 	watchdogState.routerWedgedSince = time.Time{}
 	watchdogState.lastWedgedRestart = time.Time{}
@@ -579,23 +581,46 @@ func (sp *Super) checkEmptyPromiseLocked(asked time.Time, reply *Entry) bool {
 	return true
 }
 
+var codexToolCallRe = regexp.MustCompile(`^(?:Ran|Called|Edited|Read|Explored|Searched|Updated|Waited|Listed|Created|Deleted|Patched|Wrote)\s+`)
+
 func extractTerminalAssistantReply(lines []string, start int) string {
 	var out []string
+	inToolBlock := false
 	for i := start; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
+		l := strings.TrimSpace(stripANSI(lines[i]))
 		if l == "" {
 			continue
 		}
-		if strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || strings.HasPrefix(l, "← ") || strings.HasPrefix(l, "GPT-") || strings.HasPrefix(l, "─") || strings.HasPrefix(l, "└") || strings.HasPrefix(l, "│") || strings.HasPrefix(l, "┌") {
-			if len(out) > 0 && (strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ")) {
+		if strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›" || strings.HasPrefix(l, "← ") || strings.HasPrefix(l, "GPT-") || strings.HasPrefix(l, "─") {
+			if len(out) > 0 && (strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›") {
 				break
+			}
+			inToolBlock = false
+			continue
+		}
+		if strings.Contains(l, "Reply with swag reply") || strings.HasPrefix(l, "target ≤") || strings.Contains(l, "longer is fine for detailed reports") || strings.Contains(l, "(^t to view transcript)") {
+			continue
+		}
+		if strings.HasPrefix(l, "└") || strings.HasPrefix(l, "│") || strings.HasPrefix(l, "┌") {
+			inToolBlock = true
+			continue
+		}
+		if strings.HasPrefix(l, "• ") {
+			body := strings.TrimSpace(strings.TrimPrefix(l, "• "))
+			if codexToolCallRe.MatchString(body) {
+				inToolBlock = true
+				continue
+			}
+			inToolBlock = false
+			if body != "" {
+				out = append(out, body)
 			}
 			continue
 		}
-		l = strings.TrimSpace(strings.TrimPrefix(l, "• "))
-		if l != "" {
-			out = append(out, l)
+		if inToolBlock {
+			continue
 		}
+		out = append(out, l)
 	}
 	return clip(strings.Join(out, " "), 500)
 }
@@ -624,6 +649,20 @@ func (sp *Super) surfaceSilentRouterReplyLocked(asked time.Time, lines []string,
 	}
 	reply := extractTerminalAssistantReply(lines, start)
 	if reply == "" || isStartupBannerOnly(reply) {
+		if !sp.st.Settings.Paused {
+			now := time.Now()
+			watchdogState.Lock()
+			canNudge := watchdogState.lastSilentNudge.IsZero() || now.Sub(watchdogState.lastSilentNudge) >= 90*time.Second
+			if canNudge {
+				watchdogState.lastSilentNudge = now
+			}
+			watchdogState.Unlock()
+			if canNudge {
+				sp.ingestLocked("system", mainThread, "watchdog",
+					"[watchdog] 你刚才处理完主人的消息后结束了本轮，但既没有调用 `swag reply`，也没有派出 Worker。请立刻调用 `swag reply` 把刚才查到的结果或结论回复给主人。", "", "", "")
+				return true
+			}
+		}
 		return false
 	}
 	sp.addEntryReplyLocked("swag", mainThread, "（终端直出，未调 reply）"+reply, routerName, "", nil, nil, false)
