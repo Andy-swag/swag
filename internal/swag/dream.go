@@ -79,6 +79,8 @@ type dreamRun struct {
 	blockedAt time.Time
 	told      bool
 	machine   string // "" = hub, otherwise remote node ID
+	paneID    string
+	isPlugin  bool
 	kind      string
 	model     string
 	failWhy   string
@@ -226,6 +228,8 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 	}
 	sp.dream.kind = kind
 	sp.dream.model = st.DreamModel
+	isPlugin := kinds[kind] == ""
+	sp.dream.isPlugin = isPlugin
 	args := sp.dreamArgsLocked(kind)
 	dreamMachineWant := strings.TrimSpace(st.DreamMachine)
 	dreamProfile := strings.TrimSpace(st.DreamAuthProfile)
@@ -306,6 +310,13 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 				return
 			}
 		}
+		if paneID != "" {
+			sp.mu.Lock()
+			if sp.dream != nil {
+				sp.dream.paneID = paneID
+			}
+			sp.mu.Unlock()
+		}
 		dreamBin := sp.bin
 		if targetMachine != "" {
 			dreamBin = "swag"
@@ -319,6 +330,36 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		}
 		prompt = strings.ReplaceAll(prompt, "{{MIGRATE}}", migrate)
 		deadline := time.Now().Add(90 * time.Second)
+		if isPlugin && paneID != "" {
+			for {
+				if time.Now().After(deadline) {
+					sp.closeWorkspaces(context.Background(), dreamLabel)
+					fail(errors.New("外部插件启动超时，未进入就绪提示符"))
+					return
+				}
+				if res, rerr := sp.s.herdr.Read(bg, paneID, "recent_unwrapped", "text", 30); rerr == nil {
+					if strings.Contains(res.Text, "ready") && strings.Contains(res.Text, "›") {
+						break
+					}
+				}
+				if sleepCtx(bg, 1500*time.Millisecond) != nil {
+					fail(bg.Err())
+					return
+				}
+			}
+			if err := sp.s.herdr.sendBracketedPrompt(bg, paneID, prompt); err != nil {
+				sp.closeWorkspaces(context.Background(), dreamLabel)
+				fail(err)
+				return
+			}
+			sp.mu.Lock()
+			if sp.dream != nil {
+				sp.dream.started = true
+				sp.dream.worked = true
+			}
+			sp.mu.Unlock()
+			return
+		}
 		for {
 			err := sp.s.herdr.Prompt(bg, dreamName, prompt)
 			var he *HerdrError
@@ -379,6 +420,42 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 		if time.Since(d.at) > 5*time.Minute { // the launcher goroutine is stuck
 			d.failWhy = "启动超 5 分钟未就绪"
 			sp.finishDream(ctx, d, false)
+		}
+		return
+	}
+	if d.isPlugin && d.paneID != "" {
+		wait := time.Since(d.at)
+		if wait > 25*time.Minute {
+			d.failWhy = "运行超过 25 分钟超时"
+			sp.finishDream(ctx, d, false)
+			return
+		}
+		res, err := sp.s.herdr.Read(ctx, d.paneID, "recent_unwrapped", "text", 20)
+		if err != nil {
+			sp.finishDream(ctx, d, d.worked)
+			return
+		}
+		lastLine := ""
+		for _, ln := range strings.Split(res.Text, "\n") {
+			if t := strings.TrimSpace(ln); t != "" {
+				lastLine = t
+			}
+		}
+		// ACP bridge prints "› " when session/prompt finishes; wait at least 15s after start.
+		if wait > 15*time.Second && (lastLine == "›" || strings.HasSuffix(lastLine, "›")) {
+			sp.mu.Lock()
+			if d.idleAt.IsZero() {
+				d.idleAt = time.Now()
+			}
+			idleFor := time.Since(d.idleAt)
+			sp.mu.Unlock()
+			if idleFor > 4*time.Second {
+				sp.finishDream(ctx, d, true)
+			}
+		} else {
+			sp.mu.Lock()
+			d.idleAt = time.Time{}
+			sp.mu.Unlock()
 		}
 		return
 	}
