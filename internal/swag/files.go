@@ -68,7 +68,7 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	}
 	fi, err := os.Stat(p)
 	switch {
-	case os.IsNotExist(err):
+	case os.IsNotExist(err) || os.IsPermission(err):
 		if !s.node && s.herdr != nil {
 			if download && s.tryRemoteDownloadFile(w, r, rawPath) {
 				return
@@ -76,6 +76,10 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 			if !download && as == "html" && s.tryRemoteHTMLFile(w, r, rawPath) {
 				return
 			}
+		}
+		if os.IsPermission(err) {
+			writeJSON(w, 403, map[string]any{"error": err.Error()})
+			return
 		}
 		writeJSON(w, 404, map[string]any{"error": "找不到这个文件"})
 		return
@@ -171,7 +175,7 @@ func (s *Server) tryRemoteDownloadFile(w http.ResponseWriter, r *http.Request, r
 		if err != nil {
 			continue
 		}
-		if resp.StatusCode == http.StatusNotFound {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
 			resp.Body.Close()
 			continue
 		}
@@ -216,7 +220,7 @@ func (s *Server) tryRemoteHTMLFile(w http.ResponseWriter, r *http.Request, rawPa
 		if err != nil {
 			continue
 		}
-		if resp.StatusCode == http.StatusNotFound {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
 			resp.Body.Close()
 			continue
 		}

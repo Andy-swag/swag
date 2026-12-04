@@ -4214,6 +4214,7 @@
   };
   function fileContextMachine() {
     if (view === "pane") return find(current)?.machine;
+    if (view === "swag") return sup.router?.machine || sup.settings?.router_machine || "";
     if (view === "ext") {
       const id = extCur || "";
       return (id.startsWith("h:") ? hist.find((h) => h.id === id.slice(2)) : ext.find((x) => x.id === id))?.machine;
@@ -4234,7 +4235,9 @@
     return [...new Set([fileContextMachine() ?? "", "", ...ms])];
   };
   async function findFile(path, tries = fileTries()) {
-    for (const m of tries) { const f = await fetchFile(path, m); if (f) return f; }
+    let lastErr = null;
+    for (const m of tries) { try { const f = await fetchFile(path, m); if (f) return f; } catch (e) { lastErr = e; } }
+    if (lastErr) throw lastErr;
     return null;
   }
   let fileUrl = "", wideFileUrl = "", fileSeq = 0, wideSeq = 0;
