@@ -248,6 +248,9 @@ func isTransientDeliverErr(err error) bool {
 }
 
 func (sp *Super) promptWithStaleFallback(ctx context.Context, target, text string) error {
+	if paneID, ok := sp.pluginWorkerPane(target); ok {
+		return sp.s.promptPluginPane(ctx, paneID, text)
+	}
 	err := sp.s.herdr.Prompt(ctx, target, text)
 	if err != nil && isTransientDeliverErr(err) {
 		if sleepCtx(ctx, 800*time.Millisecond) == nil {

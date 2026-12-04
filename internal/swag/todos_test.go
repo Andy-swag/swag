@@ -702,6 +702,20 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 			nudged, len(sp.st.Entries), beforeEntries, len(sp.st.Triggers), beforeTrigs)
 	}
 
+	// 2g. External ACP plugin screen status detection prevents 1s false-exit kills.
+	if st, rdy := acpBridgeScreenStatus("Starting bridge...\n"); st != "starting" || rdy {
+		t.Fatalf("expected starting/false, got %s/%v", st, rdy)
+	}
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› "); st != "idle" || !rdy {
+		t.Fatalf("expected idle/true at prompt, got %s/%v", st, rdy)
+	}
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› hello\nThinking..."); st != "working" || !rdy {
+		t.Fatalf("expected working/true mid-turn, got %s/%v", st, rdy)
+	}
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\nResult OK\n[swag-turn-done]\n› "); st != "idle" || !rdy {
+		t.Fatalf("expected idle/true after turn-done, got %s/%v", st, rdy)
+	}
+
 	// 3. Orphan open task scan alerts stale unowned quota-audit, skips approval-wait.
 	alerted := sp.checkOrphanOpenTasks(time.Now())
 	if len(alerted) != 1 || alerted[0] != "quota-audit" {

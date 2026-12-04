@@ -625,8 +625,12 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 	if p := strings.TrimSpace(body.Prompt); p != "" {
 		// A fresh agent takes a few seconds before it takes input.
 		var err error
-		for wait := time.Now().Add(20 * time.Second); ; {
-			err = s.herdr.Prompt(ctx, paneID, p)
+		for wait := time.Now().Add(25 * time.Second); ; {
+			if isPluginKind(kind) {
+				err = s.promptPluginPane(ctx, paneID, p)
+			} else {
+				err = s.herdr.Prompt(ctx, paneID, p)
+			}
 			var he *HerdrError
 			if err == nil || !errors.As(err, &he) || (he.Code != "agent_not_ready" && he.Code != "agent_not_found") || time.Now().After(wait) || ctx.Err() != nil {
 				break
@@ -685,6 +689,9 @@ func (s *Server) startAgentWithProfile(ctx context.Context, machine, herdrKind, 
 	}
 	if p := findAgentPlugin(s.home, herdrKind); p != nil {
 		return s.startPluginAgent(ctx, machine, p, name, cwd, label, args, authProfile)
+	}
+	if isPluginKind(herdrKind) {
+		return s.startPluginAgent(ctx, machine, &AgentPluginSpec{ID: herdrKind, Protocol: "acp"}, name, cwd, label, args, authProfile)
 	}
 	s.trustForStart(ctx, machine, herdrKind, cwd, args)
 	wsID, paneID, err = s.herdr.CreateWorkspace(ctx, machine, cwd, label)

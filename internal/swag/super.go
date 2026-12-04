@@ -337,7 +337,7 @@ func (sp *Super) liveAgents(ctx context.Context) (map[string]liveAgent, bool) {
 			m[*a.Name] = la
 		}
 	}
-	return m, true
+	return sp.enrichPluginWorkers(ctx, m), true
 }
 
 func (sp *Super) tick(parent context.Context) {
@@ -1099,7 +1099,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 	if kind == "" {
 		kind = sp.st.Settings.WorkerKind
 	}
-	resolvedKind := resolveAgentKind(sp.s.home, kind)
+	resolvedKind := resolveFleetAgentKind(sp.s, kind)
 	if resolvedKind == "" {
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("unknown kind %q (claude, codex, antigravity, or ~/.swag/agents/*.json)", kind)
