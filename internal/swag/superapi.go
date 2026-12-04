@@ -845,7 +845,7 @@ func (s *Server) superLarkTest(w http.ResponseWriter, r *http.Request) {
 		body.Text = "Swag 飞书通知测试：连接正常 ✅"
 	}
 	link := ""
-	if u := s.sup.seenURL; u != "" {
+	if u := s.externalWebBaseURL(s.sup.seenURL); u != "" {
 		link = larkJumpURL(strings.TrimRight(u, "/") + "/#/swag")
 	}
 	if err := s.larkNotify(r.Context(), []notice{{tone: "info", text: body.Text}}, link); err != nil {

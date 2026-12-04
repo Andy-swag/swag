@@ -716,6 +716,21 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 		t.Fatalf("expected idle/true after turn-done, got %s/%v", st, rdy)
 	}
 
+	// 2h. Collie v0.3.36 absorbed: external URL loopback filter & per-engine cold-cache handover.
+	srvURL := &Server{publicURLs: []string{"http://127.0.0.1:7788", "http://192.168.1.50:7788"}}
+	if got := srvURL.externalWebBaseURL("http://127.0.0.1:17788"); got != "http://192.168.1.50:7788" {
+		t.Fatalf("expected non-loopback publicURL, got %q", got)
+	}
+	if r := routerRotateReason("codex", ctxUsage{Used: 52000, Window: 475000}, 60, 6*time.Minute); r == "" {
+		t.Fatalf("expected codex idle cold-cache rotation at 52K / 6m")
+	}
+	if r := routerRotateReason("antigravity", ctxUsage{Used: 52000, Window: 1000000}, 60, 6*time.Minute); r != "" {
+		t.Fatalf("expected antigravity NOT to rotate at 52K / 6m, got %q", r)
+	}
+	if r := routerRotateReason("codex", ctxUsage{Used: 155000, Window: 475000}, 60, time.Minute); r == "" {
+		t.Fatalf("expected 150K absolute token cap rotation")
+	}
+
 	// 3. Orphan open task scan alerts stale unowned quota-audit, skips approval-wait.
 	alerted := sp.checkOrphanOpenTasks(time.Now())
 	if len(alerted) != 1 || alerted[0] != "quota-audit" {

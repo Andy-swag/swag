@@ -7,8 +7,41 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	routerAutoHandoverCap = 150000
+)
+
+var routerIdleTrack struct {
+	mu    sync.Mutex
+	since time.Time
+}
+
+func idleColdCacheThreshold(kind string) (idleAfter time.Duration, minTokens int) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "agy", "antigravity", "claude":
+		return 60 * time.Minute, 100000
+	default:
+		return 5 * time.Minute, 48000
+	}
+}
+
+func routerRotateReason(kind string, u ctxUsage, pctLimit int, idleFor time.Duration) string {
+	if pctLimit > 0 && u.Pct() >= pctLimit {
+		return fmt.Sprintf("用了 %d%%", u.Pct())
+	}
+	if u.Used >= routerAutoHandoverCap {
+		return fmt.Sprintf("达到 %dK tokens 上限", u.Used/1000)
+	}
+	idleAfter, minTok := idleColdCacheThreshold(kind)
+	if idleFor >= idleAfter && u.Used >= minTok {
+		return fmt.Sprintf("空闲缓存已冷（%dK tokens）", u.Used/1000)
+	}
+	return ""
+}
 
 // Swag's own session grows with every event it handles. Before it fills up,
 // Swag hands over: it writes what matters into memory/, then the hub
@@ -116,6 +149,18 @@ func (sp *Super) checkHandover(ctx context.Context, live map[string]liveAgent, q
 	sp.mu.Unlock()
 
 	idle := a.Status == "idle" || a.Status == "done"
+	var idleFor time.Duration
+	routerIdleTrack.mu.Lock()
+	if idle {
+		if routerIdleTrack.since.IsZero() {
+			routerIdleTrack.since = time.Now()
+		}
+		idleFor = time.Since(routerIdleTrack.since)
+	} else {
+		routerIdleTrack.since = time.Time{}
+	}
+	routerIdleTrack.mu.Unlock()
+
 	if h != nil {
 		sp.mu.Lock()
 		if a.Status == "working" {
@@ -131,15 +176,16 @@ func (sp *Super) checkHandover(ctx context.Context, live map[string]liveAgent, q
 	}
 	// Only between conversations: nothing queued, the last batch answered, and
 	// not right after a (re)start.
-	if at <= 0 || paused || !idle || queued || !asked.IsZero() || u.Pct() < at || time.Since(launched) < 5*time.Minute || a.Session == "" {
+	reason := routerRotateReason(kind, u, at, idleFor)
+	if at <= 0 || paused || !idle || queued || !asked.IsZero() || reason == "" || time.Since(launched) < 5*time.Minute || a.Session == "" {
 		return
 	}
-	prompt := fmt.Sprintf(`[swag] Handover. Your context window is %d%% full, so Swag will restart you in a fresh session as soon as you finish this. Nothing from this conversation carries over except memory/ (layout in ROUTER.md), so bring it up to date now:
+	prompt := fmt.Sprintf(`[swag] Handover. Your context window is %d%% full (%dK tokens), so Swag will restart you in a fresh session as soon as you finish this. Nothing from this conversation carries over except memory/ (layout in ROUTER.md), so bring it up to date now:
 - instructions.md: every standing instruction or preference the human gave; merge duplicates.
 - tasks/: one file per piece of open work, saying where it stands and the next step. Move finished ones to tasks/done/.
-- notes/: what you learned that will matter later; keep notes/index.md in step.
+- notes/: keep notes/<topic>.md concise quick-reference cards; move long historical logs into notes/archive/<topic>-history.md and keep notes/index.md top-level only.
 Keep the up-front files (instructions, notes/index.md, open tasks) under ~%d KB together.%s
-This turn is for the files alone: edit them, then stop. Your next session handles the human and the workers.`, u.Pct(), upFrontBudget/1024, func() string {
+This turn is for the files alone: edit them, then stop. Your next session handles the human and the workers.`, u.Pct(), u.Used/1000, upFrontBudget/1024, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote
 		}
@@ -152,9 +198,12 @@ This turn is for the files alone: edit them, then stop. Your next session handle
 		log.Printf("handover prompt: %v", err)
 		return
 	}
+	routerIdleTrack.mu.Lock()
+	routerIdleTrack.since = time.Time{}
+	routerIdleTrack.mu.Unlock()
 	sp.mu.Lock()
 	sp.handover = &handover{at: time.Now(), kind: kind, session: a.Session, pct: u.Pct()}
-	sp.addEntryLocked("event", mainThread, fmt.Sprintf("Swag 的上下文用了 %d%%，正在把要记住的事写进记忆，马上换一个新会话", u.Pct()), "", "info")
+	sp.addEntryLocked("event", mainThread, fmt.Sprintf("Swag 的上下文%s，正在把要记住的事写进记忆，马上换一个新会话", reason), "", "info")
 	sp.mu.Unlock()
 }
 

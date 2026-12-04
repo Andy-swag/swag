@@ -68,7 +68,7 @@ func (sp *Super) sendNotifications() {
 	text := noticesText(notices)
 	url, toLark := sp.st.Settings.NotifyWebhook, sp.st.Settings.NotifyLark
 	looking := time.Since(sp.seenAt) < 75*time.Second
-	link := sp.seenURL
+	link := sp.s.externalWebBaseURL(sp.seenURL)
 	sp.notifyBuf, sp.notifyAt = nil, time.Now()
 	sp.mu.Unlock()
 	urgent := false
