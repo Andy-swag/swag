@@ -363,8 +363,7 @@ func (sp *Super) tick(parent context.Context) {
 	for _, t := range sp.st.Timers {
 		if t.Enabled && !t.NextRun.After(now) {
 			at := now
-			t.LastRun = &at
-			t.advance(now)
+			t.LastRun = &at; t.advance(now)
 			text := t.Text
 			var meta []string
 			if t.Machine != "" {
@@ -379,7 +378,8 @@ func (sp *Super) tick(parent context.Context) {
 			if len(meta) > 0 {
 				text = "[timer dispatch: " + strings.Join(meta, " ") + "] " + text
 			}
-			sp.ingestLocked("timer", t.Thread, t.ID, text, "", t.Target, t.ID)
+			trig := sp.ingestLocked("timer", t.Thread, t.ID, text, "", t.Target, t.ID)
+			recordTimerRun(t, at, trig.ID, true, "")
 		}
 	}
 	// 2. Worker lifecycle → triggers for the router.
@@ -400,7 +400,7 @@ func (sp *Super) tick(parent context.Context) {
 				if w.Status == "blocked" {
 					sp.syncLarkResolve([]string{"blocked:" + w.Name}, "会话已结束")
 				}
-				w.Ended, w.Status = true, "gone"
+				w.Ended, w.EndedAt, w.Status = true, now, "gone"
 				sp.ingestLocked("worker", w.Thread, w.Name, fmt.Sprintf("worker %s exited (its herdr pane is gone).", w.Name), "", "", w.Name)
 				sp.addEntryLocked("event", w.Thread, w.Name+" 已退出", w.Name, "info")
 			}

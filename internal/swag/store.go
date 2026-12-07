@@ -59,6 +59,7 @@ type Worker struct {
 	ReportAt   time.Time  `json:"report_at,omitempty"`
 	IdleSince  time.Time  `json:"idle_since,omitempty"`
 	Ended      bool       `json:"ended,omitempty"`
+	EndedAt    time.Time  `json:"ended_at,omitempty"`
 	// Session is its agent's conversation id, kept after it stops so a later
 	// `spawn --resume` can carry on where it left off.
 	Session string `json:"session,omitempty"`
@@ -117,6 +118,7 @@ type Timer struct {
 	Text    string     `json:"text"`
 	NextRun time.Time  `json:"next_run"`
 	LastRun *time.Time `json:"last_run,omitempty"`
+	Runs    []TimerRun `json:"runs,omitempty"`
 	Enabled bool       `json:"enabled"`
 	Owner   string     `json:"owner,omitempty"`
 }

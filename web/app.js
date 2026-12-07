@@ -1408,7 +1408,7 @@
         if (opts.length) {
           if (!entryPending(idx, e.id)) return "";
           return `<div class="reply-opts" data-entry="${esc(e.id)}">${opts.map((o) =>
-            `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+            `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}</div>`;
         }
         if (e.check && entryPending(idx, e.id)) {
           return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>已看</button></div>`;
@@ -1447,7 +1447,7 @@
         const pinned = !!(e.id && pinIds.has(e.id));
         const pinBadge = pinned ? `<div class="pin-ind">${ICON_PIN}<span>已钉住</span></div>` : "";
         if (e.role === "user") {
-          html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${quote(e)}${userText(e.text)}</div>${mineActs(e, at, pinned)}</div>`;
+          html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${quote(e)}${userText(e.text)}</div>${sup.msg_states?.[e.id] ? `<span class="msg-st st-${esc(sup.msg_states[e.id])}">${sup.msg_states[e.id] === "queued" ? "排队中" : sup.msg_states[e.id] === "processing" ? "处理中" : "未回复"}</span>` : ""}${mineActs(e, at, pinned)}</div>`;
           lastUser = e.id; sinceUser = 0; lastEvent = ""; sinceDeck++;
         } else if (e.role === "swag") {
           html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${msgActs(e, at, pinned)}</div></div>`;
@@ -2112,7 +2112,7 @@
     const timerRow = (t) => `<li class="row">
         <span class="badge ${t.enabled ? "queued" : "ignored"}">${t.enabled ? "启用" : "已结束"}</span>
         <div><div class="meta"><b title="${esc(t.spec)}">${esc(describeSpec(t.spec))}</b><span>→ ${esc(t.target || "Swag")}</span>${t.machine ? `<span>@${esc(t.machine)}</span>` : t.group ? `<span>组:${esc(t.group)}</span>` : ""}${t.role ? `<span>角色:${esc(t.role)}</span>` : ""}${t.enabled ? `<span>下次 ${when(t.next_run)}</span>` : t.last_run ? `<span>上次 ${when(t.last_run)}</span>` : ""}${t.owner ? `<span>${t.owner === "you" ? "你设的" : esc(t.owner) + " 设的"}</span>` : ""}</div>
-        <div class="text">${esc(t.text)}</div></div>
+        <div class="text">${esc(t.text)}</div>${Array.isArray(t.runs) && t.runs.length ? `<div class="tm-runs muted">最近执行：${t.runs.slice(-5).reverse().map((r) => `${esc(when(r.at))} ${r.ok ? "✓" : "✕"}`).join(" · ")}</div>` : ""}</div>
         <button class="btn ghost small" data-del-timer="${esc(t.id)}">删除</button></li>`;
     const machOpts = [`<option value="">自动（由 Swag 决定）</option>`, ...(state.machines || []).map((m) => `<option value="${esc(m.local ? "hub" : m.name)}">${esc(m.name)}${m.local ? "（hub）" : m.online ? "" : "（离线）"}</option>`)].join("");
     const roleOpts = [`<option value="">默认</option>`, ...["infra-worker", "dev-worker", "ops-auditor", "router"].map((rn) => `<option value="${rn}">${rn}</option>`)].join("");

@@ -97,7 +97,7 @@ func (s *Server) Routes() http.Handler {
 	s.machineRoutes(mux, func(h http.HandlerFunc) http.Handler { return s.auth(s.routed(h)) })
 	s.superRoutes(mux)
 	s.hubRoutes(mux)
-	return securityHeaders(cors(mux))
+	return securityHeaders(cors(gzipMiddleware(mux)))
 }
 
 // machineRoutes are the endpoints about one machine's panes. The hub serves

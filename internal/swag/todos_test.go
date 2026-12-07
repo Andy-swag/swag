@@ -3,6 +3,7 @@ package swag
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -729,6 +730,45 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 	}
 	if r := routerRotateReason("codex", ctxUsage{Used: 155000, Window: 475000}, 60, time.Minute); r == "" {
 		t.Fatalf("expected 150K absolute token cap rotation")
+	}
+
+	// 2i. Collie v0.4.x absorbed: Gzip + ETag 304, Worker EndedAt 12h retention, TimerRun 10-cap, MsgStates & Region-400.
+	now := time.Now()
+	oldLongWorker := &Worker{Name: "long", CreatedAt: now.Add(-20 * time.Hour), Ended: true, EndedAt: now.Add(-2 * time.Hour)}
+	if !workerVisibleEnded(oldLongWorker, now) {
+		t.Fatalf("expected long-running worker ended 2h ago to remain visible for 12h")
+	}
+	staleWorker := &Worker{Name: "stale", CreatedAt: now.Add(-30 * time.Hour), Ended: true, EndedAt: now.Add(-15 * time.Hour)}
+	if workerVisibleEnded(staleWorker, now) {
+		t.Fatalf("expected worker ended 15h ago to be hidden")
+	}
+	tm := &Timer{ID: "tm1"}
+	for i := range 14 {
+		recordTimerRun(tm, now.Add(time.Duration(i)*time.Minute), fmt.Sprintf("t%d", i), true, "")
+	}
+	if len(tm.Runs) != timerMaxRunHistory || tm.Runs[0].TriggerID != "t4" {
+		t.Fatalf("expected timer run history capped at %d, got len=%d first=%+v", timerMaxRunHistory, len(tm.Runs), tm.Runs[0])
+	}
+	if !isRegionBlockedError("Eligibility check failed: Your current account is not eligible, not currently available in your location.") {
+		t.Fatalf("expected region block error to be recognized")
+	}
+	h := gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSONETag(w, r, 200, map[string]any{"ok": true, "msg": strings.Repeat("swag ", 40)})
+	}))
+	req1 := httptest.NewRequest("GET", "/api/super", nil)
+	req1.Header.Set("Accept-Encoding", "gzip")
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, req1)
+	if rec1.Code != 200 || rec1.Header().Get("Content-Encoding") != "gzip" || rec1.Header().Get("ETag") == "" {
+		t.Fatalf("expected gzip + ETag, got code=%d enc=%q etag=%q", rec1.Code, rec1.Header().Get("Content-Encoding"), rec1.Header().Get("ETag"))
+	}
+	req2 := httptest.NewRequest("GET", "/api/super", nil)
+	req2.Header.Set("Accept-Encoding", "gzip")
+	req2.Header.Set("If-None-Match", rec1.Header().Get("ETag"))
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified on matching ETag, got %d", rec2.Code)
 	}
 
 	// 3. Orphan open task scan alerts stale unowned quota-audit, skips approval-wait.

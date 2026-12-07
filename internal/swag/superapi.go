@@ -105,9 +105,10 @@ type superView struct {
 	// Pending: Swag's --opt and --check messages in chat:main still waiting on the human.
 	Pending []PendingItem `json:"pending"`
 	// Pinned: messages in chat:main manually pinned by the human until unpinned.
-	Pinned     []PinnedItem `json:"pinned"`
-	ReadCursor string       `json:"read_cursor,omitempty"`
-	Workers []*Worker    `json:"workers"`
+	Pinned     []PinnedItem      `json:"pinned"`
+	ReadCursor string            `json:"read_cursor,omitempty"`
+	MsgStates  map[string]string `json:"msg_states,omitempty"`
+	Workers    []*Worker         `json:"workers"`
 	Queued  int          `json:"queued"`
 	// QueuedRouter: those waiting for Swag itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
@@ -168,9 +169,10 @@ func (s *Server) superState(ctx context.Context) superView {
 	if v.Pinned == nil {
 		v.Pinned = []PinnedItem{}
 	}
+	now := time.Now()
 	v.Workers = []*Worker{}
 	for _, w := range sp.st.Workers {
-		if !w.Ended || time.Since(w.CreatedAt) < 12*time.Hour {
+		if workerVisibleEnded(w, now) {
 			cp := *w
 			v.Workers = append(v.Workers, &cp)
 		}
@@ -185,13 +187,13 @@ func (s *Server) superState(ctx context.Context) superView {
 			}
 		}
 	}
-	now := time.Now()
 	v.InboxNeed, v.TodoOpen = len(sp.inboxNeedReasonsLocked(now)), sp.todoOpenCountLocked(now)
+	v.MsgStates = sp.computeMsgStatesLocked(now, v.Router.Status == "working")
 	return v
 }
 
 func (s *Server) superSnapshot(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.superState(r.Context()))
+	writeJSONETag(w, r, 200, s.superState(r.Context()))
 }
 
 func (s *Server) superEvents(w http.ResponseWriter, r *http.Request) {

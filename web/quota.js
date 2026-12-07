@@ -11,7 +11,17 @@
   let open = false;
   let loading = false;
   let latest = null;
+  let latestUsage = null;
+  let usageLoadedAt = 0;
   let timer = null;
+
+  function fmtTok(n) {
+    n = Number(n) || 0;
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return String(n);
+  }
 
   function fmtReset(ts) {
     if (!ts) return "";
@@ -123,22 +133,48 @@
       </div>`;
     }).join("");
 
+    const tod = latestUsage?.today || {};
+    const tot = latestUsage?.total || {};
+    const todNet = Math.max(0, (tod.input || 0) - (tod.cached || 0));
+    const usageFoot = latestUsage
+      ? `<div class="qp-foot"><span>今日 ${esc(fmtTok(tod.total))}（净入 ${esc(fmtTok(todNet))}） · 7天 ${esc(fmtTok(tot.total))}</span><button type="button" class="qp-link" id="qp-usage-go">明细 →</button></div>`
+      : "";
+
     pop.hidden = false;
     pop.innerHTML = `<div class="qp-head">
         <strong>模型额度</strong>
         <button type="button" class="btn ghost small" id="qp-refresh" ${loading ? "disabled" : ""}>${loading ? "刷新中…" : "刷新"}</button>
       </div>
-      <div class="qp-body">${subRows}${poolRows || (!subRows ? '<div class="qp-note">暂无可用额度数据</div>' : "")}</div>`;
+      <div class="qp-body">${subRows}${poolRows || (!subRows ? '<div class="qp-note">暂无可用额度数据</div>' : "")}</div>${usageFoot}`;
     pop.querySelector("#qp-refresh")?.addEventListener("click", (e) => {
       e.stopPropagation();
       loadQuota(true);
+      loadUsage(true);
     });
+    pop.querySelector("#qp-usage-go")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      togglePop(false);
+      location.hash = "#/auto";
+      setTimeout(() => document.querySelector('[data-auto-tab="usage"]')?.click(), 60);
+    });
+  }
+
+  async function loadUsage(force = false) {
+    if (!force && latestUsage && Date.now() - usageLoadedAt < 60000) return;
+    try {
+      const r = await fetch(`/api/super/usage?days=7${force ? "&fresh=1" : ""}`, { credentials: "same-origin" });
+      if (!r.ok) return;
+      latestUsage = await r.json();
+      usageLoadedAt = Date.now();
+      if (open) renderPop();
+    } catch {}
   }
 
   function togglePop(next) {
     open = next;
     renderPill();
     renderPop();
+    if (open) loadUsage(false);
   }
 
   async function loadQuota(fresh = false) {

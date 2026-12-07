@@ -2258,3 +2258,15 @@ select.picked { display: none; }
   .td-drawer, .td-drawer.wide { width: 100%; }
   #td-widen { display: none; }
 }
+
+/* v0.9.15: quota usage footer, delegate chip, message lifecycle pill, timer run history */
+.qp-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fg-3); }
+.qp-link { border: 0; background: none; color: var(--fg-2); font-size: 11px; cursor: pointer; padding: 0; font-weight: 500; }
+.qp-link:hover { color: var(--fg); text-decoration: underline; }
+.reply-delegate { border-style: dashed; opacity: .82; }
+.reply-delegate:hover { opacity: 1; }
+.msg-st { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 999px; margin-top: 3px; align-self: flex-end; }
+.msg-st.st-queued { background: var(--bg-3); color: var(--fg-2); }
+.msg-st.st-processing { background: rgba(59,130,246,.12); color: #2563eb; }
+.msg-st.st-missed { background: rgba(239,68,68,.12); color: #dc2626; }
+.tm-runs { font-size: 11px; margin-top: 4px; }
