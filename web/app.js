@@ -2890,7 +2890,7 @@
     if (t === "system") delete root.dataset.theme; else root.dataset.theme = t;
     if (x === "normal") delete root.dataset.text; else root.dataset.text = x;
     const dark = t === "dark" || (t === "system" && darkMQ.matches);
-    $$('meta[name="theme-color"]').forEach((m) => { m.removeAttribute("media"); m.content = dark ? "#0b0b0c" : "#ffffff"; });
+    $$('meta[name="theme-color"]').forEach((m) => { m.removeAttribute("media"); m.content = dark ? "#151114" : "#fdf9f8"; });
     dispatchEvent(new Event("swag:theme"));
   }
   darkMQ.addEventListener("change", applyLook);

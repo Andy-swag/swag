@@ -1,23 +1,23 @@
 :root {
-  --bg: #ffffff;
-  --bg-2: #f7f7f6;
-  --bg-3: #efefed;
-  --line: #e9e9e6;
-  --line-2: #dcdcd8;
-  --fg: #111111;
-  --fg-2: #55554f;
-  --fg-3: #8e8e88;
-  --accent: #111111;
-  --on-accent: #ffffff;
+  --bg: #fdf9f8;
+  --bg-2: #f9f1f1;
+  --bg-3: #f2e7e8;
+  --line: #efe2e3;
+  --line-2: #e3d1d5;
+  --fg: #2b1f24;
+  --fg-2: #6c5860;
+  --fg-3: #a08d95;
+  --accent: #c8456f;
+  --on-accent: #fff7f9;
   --attn: #b45309;
-  --attn-soft: #fbf3e8;
-  --pin: #475569;
-  --ok: #15803d;
-  --term-bg: #fbfbfa;
-  --term-fg: #1b1b1b;
-  --code-bg: #fafaf9;
-  --code-fg: #1f2328;
-  --code-ln: #9b9b94;
+  --attn-soft: #fbf1e6;
+  --pin: #9a5b74;
+  --ok: #2f8a57;
+  --term-bg: #fcf8f7;
+  --term-fg: #2b1f24;
+  --code-bg: #fbf5f5;
+  --code-fg: #2b1f24;
+  --code-ln: #b3a0a7;
   --hl-c: #6e6e68;
   --hl-k: #b4234e;
   --hl-fn: #6639ba;
@@ -28,9 +28,9 @@
   --hl-m: #8a4b08;
   --hl-add: #116329;
   --hl-del: #b42318;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,.05);
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
-  --shadow-lg: 0 2px 6px rgba(0,0,0,.05), 0 18px 48px rgba(0,0,0,.10);
+  --shadow-sm: 0 1px 2px rgba(120,40,70,.06);
+  --shadow: 0 1px 2px rgba(120,40,70,.05), 0 8px 24px rgba(120,40,70,.08);
+  --shadow-lg: 0 2px 6px rgba(120,40,70,.06), 0 18px 48px rgba(120,40,70,.13);
   --side-w: 300px;
   --col: 780px; /* the conversation column */
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
@@ -41,25 +41,25 @@
 /* Dark: follows the system unless the viewer picked a theme (偏好设置). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0b0b0c;
-    --bg-2: #131315;
-    --bg-3: #1c1c1f;
-    --line: #232326;
-    --line-2: #313135;
-    --fg: #ededeb;
-    --fg-2: #a6a6a0;
-    --fg-3: #6d6d68;
-    --accent: #f2f2f0;
-    --on-accent: #0b0b0c;
+    --bg: #151114;
+    --bg-2: #1c161a;
+    --bg-3: #261e23;
+    --line: #2e252b;
+    --line-2: #3d3238;
+    --fg: #f4eaed;
+    --fg-2: #bdabb2;
+    --fg-3: #86737b;
+    --accent: #f08fb0;
+    --on-accent: #2a121c;
     --attn: #f0a24a;
-    --attn-soft: #21190f;
-    --pin: #94a3b8;
-    --ok: #4ade80;
-    --term-bg: #0f0f11;
-    --term-fg: #e6e6e3;
-    --code-bg: #101012;
-    --code-fg: #e6e6e3;
-    --code-ln: #5e5e58;
+    --attn-soft: #241912;
+    --pin: #d7a3b8;
+    --ok: #6fd39a;
+    --term-bg: #181317;
+    --term-fg: #efe5e8;
+    --code-bg: #1a1418;
+    --code-fg: #efe5e8;
+    --code-ln: #6c5b62;
     --hl-c: #7d7d77;
     --hl-k: #f97583;
     --hl-fn: #d2a8ff;
@@ -70,33 +70,32 @@
     --hl-m: #e3b341;
     --hl-add: #7ee787;
     --hl-del: #ffa198;
-    --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
-    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.45);
-    --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(0,0,0,.55);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.45);
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(10,0,6,.5);
+    --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(10,0,6,.6);
     color-scheme: dark;
   }
-  :root:not([data-theme="light"]) .brand img, :root:not([data-theme="light"]) .blank img, :root:not([data-theme="light"]) .login-mark, :root:not([data-theme="light"]) .nav-ico img, :root:not([data-theme="light"]) .avatar img { filter: invert(1); }
 }
 :root[data-theme="dark"] {
-  --bg: #0b0b0c;
-  --bg-2: #131315;
-  --bg-3: #1c1c1f;
-  --line: #232326;
-  --line-2: #313135;
-  --fg: #ededeb;
-  --fg-2: #a6a6a0;
-  --fg-3: #6d6d68;
-  --accent: #f2f2f0;
-  --on-accent: #0b0b0c;
+  --bg: #151114;
+  --bg-2: #1c161a;
+  --bg-3: #261e23;
+  --line: #2e252b;
+  --line-2: #3d3238;
+  --fg: #f4eaed;
+  --fg-2: #bdabb2;
+  --fg-3: #86737b;
+  --accent: #f08fb0;
+  --on-accent: #2a121c;
   --attn: #f0a24a;
-  --attn-soft: #21190f;
-  --pin: #94a3b8;
-  --ok: #4ade80;
-  --term-bg: #0f0f11;
-  --term-fg: #e6e6e3;
-  --code-bg: #101012;
-  --code-fg: #e6e6e3;
-  --code-ln: #5e5e58;
+  --attn-soft: #241912;
+  --pin: #d7a3b8;
+  --ok: #6fd39a;
+  --term-bg: #181317;
+  --term-fg: #efe5e8;
+  --code-bg: #1a1418;
+  --code-fg: #efe5e8;
+  --code-ln: #6c5b62;
   --hl-c: #7d7d77;
   --hl-k: #f97583;
   --hl-fn: #d2a8ff;
@@ -107,12 +106,11 @@
   --hl-m: #e3b341;
   --hl-add: #7ee787;
   --hl-del: #ffa198;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
-  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.45);
-  --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(0,0,0,.55);
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.45);
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(10,0,6,.5);
+  --shadow-lg: 0 2px 6px rgba(0,0,0,.4), 0 18px 48px rgba(10,0,6,.6);
   color-scheme: dark;
 }
-:root[data-theme="dark"] .brand img, :root[data-theme="dark"] .blank img, :root[data-theme="dark"] .login-mark, :root[data-theme="dark"] .nav-ico img, :root[data-theme="dark"] .avatar img { filter: invert(1); }
 :root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
@@ -2270,3 +2268,57 @@ select.picked { display: none; }
 .msg-st.st-processing { background: rgba(59,130,246,.12); color: #2563eb; }
 .msg-st.st-missed { background: rgba(239,68,68,.12); color: #dc2626; }
 .tm-runs { font-size: 11px; margin-top: 4px; }
+
+/* ─────────────────────────── Sakura theme layer (v0.9.17) ─────────────────────────── */
+:root { --sakura-wash: color-mix(in srgb, var(--accent) 9%, var(--bg)); --sakura-ring: color-mix(in srgb, var(--accent) 38%, transparent); }
+::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+:focus-visible { outline: 2px solid var(--sakura-ring); outline-offset: 2px; }
+
+/* Brand marks: the icon is now a full-colour squircle, so no frame around it. */
+.brand img, .nav-ico img, .avatar img, .login-mark, .blank img { border: 0; border-radius: 22%; }
+.blank img { box-shadow: 0 12px 32px -10px color-mix(in srgb, var(--accent) 45%, transparent); }
+.brand img { width: 30px; height: 30px; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 28%, transparent); }
+.nav-ico:has(img) { background: transparent; border: 0; }
+.nav-ico img { width: 26px; height: 26px; }
+.avatar:has(img) { border: 0; background: transparent; }
+.avatar img { width: 26px; height: 26px; }
+.login-mark { width: 72px; height: 72px; box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* Sidebar: a faint blossom wash at the top, tinted active rows. */
+.side { background:
+  radial-gradient(120% 42% at 0% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%),
+  var(--bg-2); }
+.nav-item:hover, .item:hover { background: color-mix(in srgb, var(--accent) 6%, var(--bg-3)); }
+.nav-item.active, .item.active {
+  background: var(--sakura-wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, var(--line));
+}
+.nav-item.active .name, .item.active .name { color: color-mix(in srgb, var(--accent) 70%, var(--fg)); }
+.item.active .glyph { color: var(--accent); }
+
+/* Chat: your bubbles carry the blossom, choices and focus follow it. */
+.msg.user {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 86%, #fff) 0%, var(--accent) 100%);
+  box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+:root[data-theme="dark"] .msg.user { background: var(--accent); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msg.user { background: var(--accent); } }
+.reply-opt:hover { border-color: var(--sakura-ring); color: var(--fg); }
+.cbox:focus-within { border-color: var(--sakura-ring); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); }
+.time-sep { letter-spacing: .02em; }
+.msg.assistant a { color: color-mix(in srgb, var(--accent) 82%, var(--fg)); }
+.msg.assistant li::marker { color: color-mix(in srgb, var(--accent) 65%, var(--fg-3)); }
+
+/* Controls */
+.btn.primary { box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--accent) 70%, transparent); }
+.btn.primary:hover { opacity: 1; background: color-mix(in srgb, var(--accent) 88%, var(--fg)); border-color: transparent; }
+.seg button.on { color: color-mix(in srgb, var(--accent) 75%, var(--fg)); }
+
+/* Login: soft blossom backdrop */
+.login { background:
+  radial-gradient(60% 50% at 20% 10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
+  radial-gradient(50% 45% at 85% 90%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+  var(--bg-2); }
+
+/* Scrollbars that blend in */
+* { scrollbar-color: color-mix(in srgb, var(--accent) 22%, var(--line-2)) transparent; }
