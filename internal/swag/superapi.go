@@ -899,9 +899,9 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Settings != nil {
 		ns := *body.Settings
 		if _, ok := kinds[ns.RouterKind]; !ok {
-			ns.RouterKind = sp.st.Settings.RouterKind
+			ns.RouterKind, ns.RouterModel, ns.RouterEffort = sp.st.Settings.RouterKind, sp.st.Settings.RouterModel, sp.st.Settings.RouterEffort
 		}
-		if _, ok := kinds[ns.WorkerKind]; !ok {
+		if resolveFleetAgentKind(s, ns.WorkerKind) == "" {
 			ns.WorkerKind = sp.st.Settings.WorkerKind
 		}
 		if ns.NotifyLevel != "normal" {

@@ -359,9 +359,9 @@ func (sp *Super) tick(parent context.Context) {
 
 	sp.mu.Lock()
 	paused := sp.st.Settings.Paused
-	// 1. Timers → triggers.
+	// 1. Timers → triggers (defer cleanly while dreaming or handing over).
 	for _, t := range sp.st.Timers {
-		if t.Enabled && !t.NextRun.After(now) {
+		if sp.dream == nil && sp.handover == nil && t.Enabled && !t.NextRun.After(now) {
 			at := now
 			t.LastRun = &at; t.advance(now)
 			text := t.Text

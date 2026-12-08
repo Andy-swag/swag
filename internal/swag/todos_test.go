@@ -771,6 +771,14 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 		t.Fatalf("expected 304 Not Modified on matching ETag, got %d", rec2.Code)
 	}
 
+	// 2j. Collie v0.4.4 & Persona absorbed: Verification Required detection + ACP absolute cwd normalization.
+	if !isVerificationRequiredError("Error: Verification Required — please verify your account in browser") {
+		t.Fatalf("expected verification required error to be classified")
+	}
+	if abs := normalizeACPCwd("."); !filepath.IsAbs(abs) {
+		t.Fatalf("expected absolute ACP cwd, got %q", abs)
+	}
+
 	// 3. Orphan open task scan alerts stale unowned quota-audit, skips approval-wait.
 	alerted := sp.checkOrphanOpenTasks(time.Now())
 	if len(alerted) != 1 || alerted[0] != "quota-audit" {

@@ -8,21 +8,38 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
+	"time"
 )
 
-// runACPBridge drives a declarative ACP v1 stdio agent inside a herdr terminal
+func normalizeACPCwd(raw string) string {
+	d := strings.TrimSpace(raw)
+	if d == "" {
+		d, _ = os.Getwd()
+	}
+	if abs, err := filepath.Abs(d); err == nil {
+		return abs
+	}
+	return d
+}
+
+// runACPBridge drives a declarative ACP v1.4 stdio agent inside a herdr terminal
 // pane, accepting bracketed-paste or line prompts on stdin and printing live
 // assistant output + idle prompt (`› `) on stdout.
 func runACPBridge(args []string) {
 	fs := flag.NewFlagSet("_bridge", flag.ExitOnError)
 	model := fs.String("model", "", "override model id")
+	effort := fs.String("effort", "", "optional reasoning effort")
+	resume := fs.String("resume", "", "optional session id to resume")
 	cwd := fs.String("cwd", "", "working directory")
 	autoApprove := fs.Bool("auto-approve", true, "auto-approve tool permission requests")
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: swag _bridge <plugin-id> [--model M] [--cwd DIR] [--auto-approve]")
+		fmt.Fprintln(os.Stderr, "usage: swag _bridge <plugin-id> [--model M] [--effort E] [--resume ID] [--cwd DIR] [--auto-approve]")
 		os.Exit(2)
 	}
 	pluginID := args[0]
@@ -34,10 +51,7 @@ func runACPBridge(args []string) {
 		fmt.Fprintf(os.Stderr, "swag _bridge: unknown agent plugin %q (expected ~/.swag/agents/%s.json)\n", pluginID, pluginID)
 		os.Exit(1)
 	}
-	workDir := strings.TrimSpace(*cwd)
-	if workDir == "" {
-		workDir, _ = os.Getwd()
-	}
+	workDir := normalizeACPCwd(*cwd)
 
 	cmdArgs := append([]string{}, spec.Args...)
 	if *autoApprove {
@@ -84,21 +98,62 @@ func runACPBridge(args []string) {
 		_ = cmd.Process.Kill()
 		os.Exit(1)
 	}
-	sessRes, err := client.call("session/new", map[string]any{"cwd": workDir, "mcpServers": []any{}})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "swag _bridge: session/new: %v\n", err)
-		_ = cmd.Process.Kill()
-		os.Exit(1)
+	var sessRes json.RawMessage
+	if rid := strings.TrimSpace(*resume); rid != "" {
+		if r, rerr := client.call("session/resume", map[string]any{"sessionId": rid, "cwd": workDir}); rerr == nil {
+			sessRes = r
+		} else if r, lerr := client.call("session/load", map[string]any{"sessionId": rid, "cwd": workDir}); lerr == nil {
+			sessRes = r
+		}
+	}
+	if len(sessRes) == 0 {
+		sessRes, err = client.call("session/new", map[string]any{"cwd": workDir, "mcpServers": []any{}})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "swag _bridge: session/new: %v\n", err)
+			_ = cmd.Process.Kill()
+			os.Exit(1)
+		}
 	}
 	var sess struct {
 		SessionID string `json:"sessionId"`
 	}
 	_ = json.Unmarshal(sessRes, &sess)
 	if sess.SessionID == "" {
+		sess.SessionID = strings.TrimSpace(*resume)
+	}
+	if sess.SessionID == "" {
 		fmt.Fprintln(os.Stderr, "swag _bridge: empty sessionId from ACP agent")
 		_ = cmd.Process.Kill()
 		os.Exit(1)
 	}
+	if ef := strings.TrimSpace(*effort); ef != "" {
+		if _, cerr := client.call("session/set_config_option", map[string]any{"sessionId": sess.SessionID, "configId": "effort", "value": ef}); cerr != nil {
+			_, _ = client.call("session/config/set", map[string]any{"sessionId": sess.SessionID, "key": "effort", "value": ef})
+		}
+	}
+
+	var closeOnce sync.Once
+	gracefulClose := func() {
+		closeOnce.Do(func() {
+			_, _ = client.call("session/close", map[string]any{"sessionId": sess.SessionID})
+			_ = stdin.Close()
+			done := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+			}
+		})
+	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		gracefulClose()
+		os.Exit(0)
+	}()
 
 	fmt.Printf("%s (%s) ready\n", spec.Label, chosenModel)
 	fmt.Print("› ")
@@ -125,8 +180,7 @@ func runACPBridge(args []string) {
 		}
 		fmt.Print("\n[swag-turn-done]\n› ")
 	}
-	_ = stdin.Close()
-	_ = cmd.Wait()
+	gracefulClose()
 }
 
 // readTerminalPrompt reads either a bracketed-paste block (\x1b[200~...\x1b[201~)

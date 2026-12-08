@@ -182,7 +182,7 @@ func (sp *Super) checkHandover(ctx context.Context, live map[string]liveAgent, q
 	}
 	prompt := fmt.Sprintf(`[swag] Handover. Your context window is %d%% full (%dK tokens), so Swag will restart you in a fresh session as soon as you finish this. Nothing from this conversation carries over except memory/ (layout in ROUTER.md), so bring it up to date now:
 - instructions.md: every standing instruction or preference the human gave; merge duplicates.
-- tasks/: one file per piece of open work, saying where it stands and the next step. Move finished ones to tasks/done/.
+- tasks/: one file per piece of open work, saying where it stands and the next step. Move finished ones to tasks/done/ — NEVER archive a task that still has an active worker, pending decision, or active timer.
 - notes/: keep notes/<topic>.md concise quick-reference cards; move long historical logs into notes/archive/<topic>-history.md and keep notes/index.md top-level only.
 Keep the up-front files (instructions, notes/index.md, open tasks) under ~%d KB together.%s
 This turn is for the files alone: edit them, then stop. Your next session handles the human and the workers.`, u.Pct(), u.Used/1000, upFrontBudget/1024, func() string {
