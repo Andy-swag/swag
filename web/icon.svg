@@ -1,79 +1,134 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <!-- Sakura dusk squircle: soft blossom rose to deep cherry -->
-    <linearGradient id="bg" x1="88" y1="20" x2="424" y2="492" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F7AEC4"/>
-      <stop offset="48%" stop-color="#E26D95"/>
-      <stop offset="100%" stop-color="#AD325D"/>
+    <!-- Warm fine-art sketch paper -->
+    <linearGradient id="paperBg" x1="48" y1="24" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBF8F3"/>
+      <stop offset="55%" stop-color="#F4EEE5"/>
+      <stop offset="100%" stop-color="#EAE1D4"/>
     </linearGradient>
-    <radialGradient id="glow" cx="168" cy="128" r="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFF5F8" stop-opacity="0.46"/>
-      <stop offset="100%" stop-color="#FFF5F8" stop-opacity="0"/>
+    <radialGradient id="paperVignette" cx="240" cy="230" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="58%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#AE9F8E" stop-opacity="0.22"/>
     </radialGradient>
-    <linearGradient id="rim" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+
+    <!-- Subtle paper grain -->
+    <pattern id="paperGrain" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="5" cy="7" r="0.7" fill="#9A8B7A" opacity="0.13"/>
+      <circle cx="21" cy="13" r="0.6" fill="#8B7C6C" opacity="0.11"/>
+      <circle cx="13" cy="26" r="0.8" fill="#A29383" opacity="0.10"/>
+      <circle cx="28" cy="22" r="0.5" fill="#7D6F60" opacity="0.10"/>
+    </pattern>
+
+    <!-- Soft graphite shadow cast on paper -->
+    <radialGradient id="paperShadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#5A4E46" stop-opacity="0.16"/>
+      <stop offset="65%" stop-color="#5A4E46" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#5A4E46" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Whisper-light watercolor/colored-pencil blush (very muted, non-vivid) -->
+    <linearGradient id="blushTint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAF4F1" stop-opacity="0.65"/>
+      <stop offset="55%" stop-color="#E5C7CC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#CFA5AE" stop-opacity="0.32"/>
     </linearGradient>
 
-    <!-- Sculptural petal fill: crisp milk-white tips melting into blush pink at the heart -->
-    <linearGradient id="petalFill" x1="0" y1="-156" x2="0" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="68%" stop-color="#FFF2F6"/>
-      <stop offset="100%" stop-color="#F8BDD0"/>
-    </linearGradient>
-    <linearGradient id="petalShade" x1="-40" y1="-150" x2="40" y2="-10" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#C8456F" stop-opacity="0.18"/>
-    </linearGradient>
-    <radialGradient id="heart" cx="0" cy="0" r="38" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFF3D6"/>
-      <stop offset="45%" stop-color="#F38AA9"/>
-      <stop offset="100%" stop-color="#C8456F"/>
-    </radialGradient>
-    <filter id="softDrop" x="-18%" y="-18%" width="136%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#7A183B" flood-opacity="0.28"/>
-    </filter>
+    <!-- Main graceful botanical sakura petal path (centered roughly in 512x512, rotated naturally) -->
+    <!-- Tapered pointed base -> graceful swell -> distinct sakura V-notch -->
+    <clipPath id="mainPetalClip">
+      <path d="M 142 356 C 148 286 184 202 252 146 C 280 123 308 124 316 144 C 320 154 314 168 302 180 C 322 172 340 174 348 188 C 362 214 342 268 294 312 C 244 358 182 368 142 356 Z"/>
+    </clipPath>
 
-    <!-- Sculptural notched cherry-blossom petal centered at (0, 0), extending upward to y = -152 -->
-    <g id="sakuraPetal">
-      <path d="M 0 -10 C -44 -28 -68 -86 -40 -138 C -30 -154 -14 -152 -2 -130 L 0 -124 L 2 -130 C 14 -152 30 -154 40 -138 C 68 -86 44 -28 0 -10 Z"
-            fill="url(#petalFill)"/>
-      <path d="M 0 -10 C -44 -28 -68 -86 -40 -138 C -30 -154 -14 -152 -2 -130 L 0 -124 L 2 -130 C 14 -152 30 -154 40 -138 C 68 -86 44 -28 0 -10 Z"
-            fill="url(#petalShade)"/>
-    </g>
+    <!-- Secondary delicate drifting petal (upper-right) -->
+    <clipPath id="driftPetalClip">
+      <path d="M 332 378 C 338 352 358 326 386 314 C 398 309 407 313 408 322 C 409 327 406 332 400 336 C 409 335 416 338 418 345 C 422 358 408 378 384 388 C 362 396 342 390 332 378 Z"/>
+    </clipPath>
   </defs>
 
-  <!-- Apple-style squircle -->
-  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bg)"/>
-  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#glow)"/>
-  <rect x="18" y="18" width="476" height="476" rx="114" stroke="url(#rim)" stroke-width="4"/>
+  <!-- Sketchbook paper squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#paperBg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#paperGrain)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#paperVignette)"/>
+  <rect x="18" y="18" width="476" height="476" rx="114" stroke="#D4C8BA" stroke-width="3.5"/>
 
-  <!-- Centered 5-petal sakura blossom -->
-  <g transform="translate(256 262) rotate(-6)" filter="url(#softDrop)">
-    <use href="#sakuraPetal"/>
-    <use href="#sakuraPetal" transform="rotate(72)"/>
-    <use href="#sakuraPetal" transform="rotate(144)"/>
-    <use href="#sakuraPetal" transform="rotate(216)"/>
-    <use href="#sakuraPetal" transform="rotate(288)"/>
-
-    <!-- Delicate stamen rays & golden tips -->
-    <g stroke="#FFE8EC" stroke-width="3.2" stroke-linecap="round" opacity="0.9">
-      <line x1="0" y1="0" x2="0" y2="-40"/>
-      <line x1="0" y1="0" x2="38" y2="-12"/>
-      <line x1="0" y1="0" x2="24" y2="32"/>
-      <line x1="0" y1="0" x2="-24" y2="32"/>
-      <line x1="0" y1="0" x2="-38" y2="-12"/>
-    </g>
-    <g fill="#FFE6A3">
-      <circle cx="0" cy="-42" r="5.5"/>
-      <circle cx="40" cy="-13" r="5.5"/>
-      <circle cx="25" cy="34" r="5.5"/>
-      <circle cx="-25" cy="34" r="5.5"/>
-      <circle cx="-40" cy="-13" r="5.5"/>
-    </g>
-    <circle cx="0" cy="0" r="18" fill="url(#heart)"/>
-    <circle cx="0" cy="0" r="7" fill="#FFF8E7"/>
+  <!-- Soft pencil cast shadow on paper under main petal -->
+  <ellipse cx="264" cy="290" rx="112" ry="44" transform="rotate(-36 264 290)" fill="url(#paperShadow)"/>
+  <!-- Subtle graphite shadow hatching underneath petal edge -->
+  <g stroke="#6D6158" stroke-linecap="round" opacity="0.22" stroke-width="1.6">
+    <line x1="176" y1="376" x2="210" y2="358"/>
+    <line x1="196" y1="378" x2="236" y2="356"/>
+    <line x1="218" y1="375" x2="262" y2="348"/>
+    <line x1="244" y1="366" x2="288" y2="336"/>
+    <line x1="272" y1="350" x2="314" y2="318"/>
+    <line x1="298" y1="330" x2="334" y2="298"/>
   </g>
+
+  <!-- MAIN BOTANICAL SAKURA PETAL -->
+  <!-- Very subtle blush-tinted paper fill -->
+  <path d="M 142 356 C 148 286 184 202 252 146 C 280 123 308 124 316 144 C 320 154 314 168 302 180 C 322 172 340 174 348 188 C 362 214 342 268 294 312 C 244 358 182 368 142 356 Z"
+        fill="url(#blushTint)"/>
+
+  <!-- Fine botanical pencil hatching inside main petal (sculpting the cupped curve) -->
+  <g clip-path="url(#mainPetalClip)" stroke="#4A413D" stroke-linecap="round">
+    <!-- Base-to-belly fine curved pencil strokes -->
+    <g stroke-width="1.6" opacity="0.34">
+      <path d="M 140 358 Q 186 322 224 276"/>
+      <path d="M 146 360 Q 196 326 244 272"/>
+      <path d="M 154 362 Q 210 330 264 272"/>
+      <path d="M 166 364 Q 226 334 284 274"/>
+      <path d="M 182 364 Q 244 334 304 276"/>
+      <path d="M 202 362 Q 264 332 322 274"/>
+      <path d="M 224 356 Q 284 324 340 268"/>
+    </g>
+    <!-- Delicate diagonal pencil shading along the lower-right cupped fold -->
+    <g stroke-width="1.4" opacity="0.26">
+      <line x1="256" y1="334" x2="352" y2="246"/>
+      <line x1="234" y1="348" x2="348" y2="236"/>
+      <line x1="212" y1="358" x2="338" y2="232"/>
+      <line x1="190" y1="364" x2="318" y2="238"/>
+      <line x1="168" y1="364" x2="294" y2="248"/>
+      <line x1="150" y1="360" x2="262" y2="264"/>
+    </g>
+    <!-- Fine short graphite strokes at the cleft notch shadow -->
+    <g stroke-width="1.5" opacity="0.32">
+      <line x1="286" y1="192" x2="306" y2="174"/>
+      <line x1="292" y1="198" x2="314" y2="176"/>
+      <line x1="298" y1="202" x2="322" y2="178"/>
+    </g>
+  </g>
+
+  <!-- Delicate central midrib & organic veins -->
+  <path d="M 146 353 C 194 308 248 250 301 182" stroke="#3D3532" stroke-width="2.1" stroke-linecap="round" opacity="0.62"/>
+  <path d="M 188 312 C 196 266 218 214 258 164" stroke="#524844" stroke-width="1.4" stroke-linecap="round" opacity="0.38"/>
+  <path d="M 218 284 C 258 264 298 238 332 204" stroke="#524844" stroke-width="1.4" stroke-linecap="round" opacity="0.38"/>
+
+  <!-- Hand-drawn 2B graphite contour: refined, slightly varied, NOT thick cartoon marker -->
+  <path d="M 142 356 C 148 286 184 202 252 146 C 280 123 308 124 316 144 C 320 154 314 168 302 180 C 322 172 340 174 348 188 C 362 214 342 268 294 312 C 244 358 182 368 142 356 Z"
+        stroke="#2B2523" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Secondary sketchy graphite pass (subtle hand-drawn overstroke) -->
+  <path d="M 140 352 C 147 282 185 198 254 143 C 279 124 304 124 314 140"
+        stroke="#4A413D" stroke-width="1.7" stroke-linecap="round" opacity="0.55"/>
+  <path d="M 349 194 C 360 220 338 272 292 315 C 242 360 180 370 140 357"
+        stroke="#4A413D" stroke-width="1.8" stroke-linecap="round" opacity="0.50"/>
+
+  <!-- Delicate pencil wind-whisper lines trailing from the petal base -->
+  <path d="M 102 384 C 118 375 130 366 140 357" stroke="#5B504B" stroke-width="2.0" stroke-linecap="round" opacity="0.45"/>
+  <path d="M 114 394 C 128 386 140 378 152 370" stroke="#6E625C" stroke-width="1.3" stroke-linecap="round" opacity="0.30"/>
+
+  <!-- SMALL COMPANION DRIFTING PETAL (lower-right, graceful foreshortened silhouette) -->
+  <ellipse cx="382" cy="378" rx="34" ry="12" transform="rotate(-22 382 378)" fill="url(#paperShadow)"/>
+  <path d="M 332 378 C 338 352 358 326 386 314 C 398 309 407 313 408 322 C 409 327 406 332 400 336 C 409 335 416 338 418 345 C 422 358 408 378 384 388 C 362 396 342 390 332 378 Z"
+        fill="url(#blushTint)"/>
+  <g clip-path="url(#driftPetalClip)" stroke="#4A413D" stroke-width="1.3" stroke-linecap="round" opacity="0.32">
+    <line x1="334" y1="382" x2="380" y2="348"/>
+    <line x1="346" y1="390" x2="398" y2="352"/>
+    <line x1="364" y1="394" x2="416" y2="356"/>
+  </g>
+  <path d="M 335 377 C 356 364 378 350 399 336" stroke="#3D3532" stroke-width="1.5" stroke-linecap="round" opacity="0.55"/>
+  <path d="M 332 378 C 338 352 358 326 386 314 C 398 309 407 313 408 322 C 409 327 406 332 400 336 C 409 335 416 338 418 345 C 422 358 408 378 384 388 C 362 396 342 390 332 378 Z"
+        stroke="#2B2523" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- TINY DISTANT PETAL SILHOUETTE (upper-left airy balance) -->
+  <path d="M 118 164 C 122 148 134 134 150 128 C 156 126 161 129 161 134 C 161 136 159 139 156 141 C 161 141 165 143 166 147 C 168 155 159 166 146 171 C 134 175 123 171 118 164 Z"
+        fill="#E5C7CC" fill-opacity="0.22" stroke="#3B3330" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
