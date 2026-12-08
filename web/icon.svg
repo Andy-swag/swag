@@ -1,58 +1,79 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <!-- Sakura dusk squircle: blossom pink fading into deep cherry -->
-    <linearGradient id="bg" x1="96" y1="16" x2="416" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F6A3BC"/>
-      <stop offset="52%" stop-color="#E06C93"/>
-      <stop offset="100%" stop-color="#B63A66"/>
+    <!-- Sakura dusk squircle: soft blossom rose to deep cherry -->
+    <linearGradient id="bg" x1="88" y1="20" x2="424" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7AEC4"/>
+      <stop offset="48%" stop-color="#E26D95"/>
+      <stop offset="100%" stop-color="#AD325D"/>
     </linearGradient>
-    <radialGradient id="glow" cx="150" cy="110" r="300" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFF4F7" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#FFF4F7" stop-opacity="0"/>
+    <radialGradient id="glow" cx="168" cy="128" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF5F8" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FFF5F8" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="rim" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14"/>
     </linearGradient>
-    <linearGradient id="upper" x1="150" y1="120" x2="360" y2="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFCFD"/>
-      <stop offset="100%" stop-color="#FFF1F5"/>
+
+    <!-- Sculptural petal fill: crisp milk-white tips melting into blush pink at the heart -->
+    <linearGradient id="petalFill" x1="0" y1="-156" x2="0" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#FFF2F6"/>
+      <stop offset="100%" stop-color="#F8BDD0"/>
     </linearGradient>
-    <linearGradient id="lower" x1="160" y1="270" x2="370" y2="400" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFE6EE"/>
-      <stop offset="100%" stop-color="#FFC9D9"/>
+    <linearGradient id="petalShade" x1="-40" y1="-150" x2="40" y2="-10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#C8456F" stop-opacity="0.18"/>
     </linearGradient>
-    <!-- One notched sakura petal pointing up from the origin -->
-    <path id="petal" d="M0 0 C -15 -9 -21 -32 -10 -47 L 0 -40 L 10 -47 C 21 -32 15 -9 0 0 Z"/>
+    <radialGradient id="heart" cx="0" cy="0" r="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF3D6"/>
+      <stop offset="45%" stop-color="#F38AA9"/>
+      <stop offset="100%" stop-color="#C8456F"/>
+    </radialGradient>
+    <filter id="softDrop" x="-18%" y="-18%" width="136%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#7A183B" flood-opacity="0.28"/>
+    </filter>
+
+    <!-- Sculptural notched cherry-blossom petal centered at (0, 0), extending upward to y = -152 -->
+    <g id="sakuraPetal">
+      <path d="M 0 -10 C -44 -28 -68 -86 -40 -138 C -30 -154 -14 -152 -2 -130 L 0 -124 L 2 -130 C 14 -152 30 -154 40 -138 C 68 -86 44 -28 0 -10 Z"
+            fill="url(#petalFill)"/>
+      <path d="M 0 -10 C -44 -28 -68 -86 -40 -138 C -30 -154 -14 -152 -2 -130 L 0 -124 L 2 -130 C 14 -152 30 -154 40 -138 C 68 -86 44 -28 0 -10 Z"
+            fill="url(#petalShade)"/>
+    </g>
   </defs>
 
+  <!-- Apple-style squircle -->
   <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bg)"/>
   <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#glow)"/>
   <rect x="18" y="18" width="476" height="476" rx="114" stroke="url(#rim)" stroke-width="4"/>
 
-  <!-- Drifting petals -->
-  <use href="#petal" transform="translate(112 420) rotate(-38) scale(0.62)" fill="#FFF4F7" opacity="0.5"/>
-  <use href="#petal" transform="translate(420 318) rotate(64) scale(0.48)" fill="#FFF4F7" opacity="0.42"/>
+  <!-- Centered 5-petal sakura blossom -->
+  <g transform="translate(256 262) rotate(-6)" filter="url(#softDrop)">
+    <use href="#sakuraPetal"/>
+    <use href="#sakuraPetal" transform="rotate(72)"/>
+    <use href="#sakuraPetal" transform="rotate(144)"/>
+    <use href="#sakuraPetal" transform="rotate(216)"/>
+    <use href="#sakuraPetal" transform="rotate(288)"/>
 
-  <!-- Interlocking S emblem -->
-  <g transform="rotate(-8 256 256)">
-    <path d="M 342 126 L 222 126 A 50 50 0 0 0 222 226 L 306 226"
-          stroke="url(#upper)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 170 386 L 290 386 A 50 50 0 0 0 290 286 L 206 286"
-          stroke="url(#lower)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
-
-  <!-- Five-petal blossom crowning the S -->
-  <g transform="translate(390 120) rotate(12) scale(1.12)">
-    <g fill="#FFFFFF" stroke="#D9577F" stroke-width="2.5" stroke-linejoin="round">
-      <use href="#petal"/>
-      <use href="#petal" transform="rotate(72)"/>
-      <use href="#petal" transform="rotate(144)"/>
-      <use href="#petal" transform="rotate(216)"/>
-      <use href="#petal" transform="rotate(288)"/>
+    <!-- Delicate stamen rays & golden tips -->
+    <g stroke="#FFE8EC" stroke-width="3.2" stroke-linecap="round" opacity="0.9">
+      <line x1="0" y1="0" x2="0" y2="-40"/>
+      <line x1="0" y1="0" x2="38" y2="-12"/>
+      <line x1="0" y1="0" x2="24" y2="32"/>
+      <line x1="0" y1="0" x2="-24" y2="32"/>
+      <line x1="0" y1="0" x2="-38" y2="-12"/>
     </g>
-    <circle r="9" fill="#F28AAB"/>
-    <circle r="4" fill="#C8456F"/>
+    <g fill="#FFE6A3">
+      <circle cx="0" cy="-42" r="5.5"/>
+      <circle cx="40" cy="-13" r="5.5"/>
+      <circle cx="25" cy="34" r="5.5"/>
+      <circle cx="-25" cy="34" r="5.5"/>
+      <circle cx="-40" cy="-13" r="5.5"/>
+    </g>
+    <circle cx="0" cy="0" r="18" fill="url(#heart)"/>
+    <circle cx="0" cy="0" r="7" fill="#FFF8E7"/>
   </g>
 </svg>
