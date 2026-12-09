@@ -1980,5 +1980,65 @@
     ul.innerHTML = shown.map((x) => x.html).join("") + more;
   }
 
-  window.SwagPanels = { renderUsage, renderPool, renderInbox, renderTodos, recallMsg, syncIdleReapButton, mountRolesSection, renderLiveList, openMemoryImportModal };
+  function renderClientChats(groupEl, listEl, tabsEl, countEl, items, archived, opts = {}) {
+    if (!groupEl || !listEl) return;
+    const esc = opts.esc || ((s) => String(s ?? ""));
+    const limit = opts.limit || 8;
+    const expanded = !!opts.expanded;
+    const curId = opts.curId || "";
+    const hasAny = items.length > 0 || archived.length > 0;
+    groupEl.hidden = !hasAny;
+    if (!hasAny) return;
+
+    const machines = new Map();
+    for (const x of items) {
+      const k = x.machine || "local";
+      const cur = machines.get(k) || { id: k, label: x.mLabel || k, n: 0, live: 0 };
+      cur.n++;
+      if (x.live) cur.live++;
+      machines.set(k, cur);
+    }
+    let filter = "";
+    try { filter = localStorage.getItem("swag.clientMachine") || ""; } catch {}
+    if (filter && !machines.has(filter)) filter = "";
+
+    if (tabsEl) {
+      if (!tabsEl._bound) {
+        tabsEl._bound = true;
+        tabsEl.addEventListener("click", (ev) => {
+          const btn = ev.target.closest("[data-cm-filter]");
+          if (!btn) return;
+          ev.preventDefault();
+          const v = btn.dataset.cmFilter || "";
+          try { localStorage.setItem("swag.clientMachine", v); } catch {}
+          tabsEl._onChange?.();
+        });
+      }
+      tabsEl._onChange = opts.onChange;
+      const mList = [...machines.values()];
+      tabsEl.hidden = mList.length < 1;
+      if (mList.length >= 1) {
+        const pills = [
+          `<button type="button" class="ct-pill${!filter ? " on" : ""}" data-cm-filter="" title="显示所有机器上的客户端对话">全部 <span>${items.length}</span></button>`,
+          ...mList.map((m) => `<button type="button" class="ct-pill${filter === m.id ? " on" : ""}" data-cm-filter="${esc(m.id)}" title="只看 ${esc(m.label)} 上的客户端对话">${esc(m.label)} <span>${m.n}</span></button>`),
+        ];
+        tabsEl.innerHTML = pills.join("");
+      }
+    }
+
+    const filtered = filter ? items.filter((x) => (x.machine || "local") === filter) : items;
+    if (countEl) {
+      const liveN = filtered.filter((x) => x.live).length;
+      countEl.textContent = liveN ? `${liveN} 在线` : (filtered.length || "");
+    }
+    let shown = expanded ? filtered : filtered.slice(0, limit);
+    const cur = curId && !shown.some((x) => x.id === curId) && filtered.find((x) => x.id === curId);
+    if (cur) shown = [...shown, cur];
+    const archFiltered = filter ? archived.filter((x) => (x.machine || "local") === filter) : archived;
+    listEl.innerHTML = shown.map((x) => x.html).join("")
+      + (filtered.length > limit ? `<li><button type="button" class="more-row" data-act="ext-more">${expanded ? "收起" : `还有 ${filtered.length - limit} 个`}</button></li>` : "")
+      + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : "");
+  }
+
+  window.SwagPanels = { renderUsage, renderPool, renderInbox, renderTodos, recallMsg, syncIdleReapButton, mountRolesSection, renderLiveList, renderClientChats, openMemoryImportModal };
 })();

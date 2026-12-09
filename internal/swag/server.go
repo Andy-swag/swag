@@ -271,6 +271,7 @@ func (s *Server) state(ctx context.Context) PaneState {
 	}
 
 	st := PaneState{OK: true, Agents: []AgentView{}, Shells: []AgentView{}, Machines: machines}
+	pluginWorkers := s.sup.activePluginWorkersByPane()
 	topics := map[string]map[string]paneSession{"": s.titlesFor("", ctx)}
 	for _, m := range machines {
 		if !m.Local && m.Online {
@@ -289,6 +290,17 @@ func (s *Server) state(ctx context.Context) PaneState {
 		}
 		var local string
 		local, v.Machine = split(p.ID)
+		if !v.IsAgent {
+			if pw := pluginWorkers[p.ID]; pw != nil {
+				v.IsAgent, v.Kind, v.Name, v.Run = true, pw.Kind, pw.Name, pw.Run
+				v.Topic = clip(pw.Task, 80)
+				if pw.Status != "" {
+					v.Status = pw.Status
+				} else {
+					v.Status = "working"
+				}
+			}
+		}
 		if v.IsAgent {
 			ps := topics[v.Machine][local]
 			v.Topic, v.Session = ps.Title, ps.Session

@@ -94,3 +94,19 @@ func TestQualityFirstRouterRotation(t *testing.T) {
 		t.Fatalf("expected 250K hard cap rotation")
 	}
 }
+
+func TestActivePluginWorkersByPane(t *testing.T) {
+	sp := &Super{
+		st: &State{
+			Workers: map[string]*Worker{
+				"active-plugin": {Name: "active-plugin", Kind: "ext-acp", PaneID: "w1:p1@nodeA", Status: "working"},
+				"ended-plugin":  {Name: "ended-plugin", Kind: "ext-acp", PaneID: "w2:p1@nodeA", Ended: true},
+				"builtin-codex": {Name: "builtin-codex", Kind: "codex", PaneID: "w3:p1@nodeA"},
+			},
+		},
+	}
+	got := sp.activePluginWorkersByPane()
+	if len(got) != 1 || got["w1:p1@nodeA"] == nil || got["w1:p1@nodeA"].Name != "active-plugin" {
+		t.Fatalf("unexpected activePluginWorkersByPane: %+v", got)
+	}
+}

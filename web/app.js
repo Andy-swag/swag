@@ -1362,8 +1362,8 @@
     const active = sup.workers.filter((w) => !w.ended);
     if (view === "swag") renderTarget();
     const crewHTML = active.map((w) => {
-      const pane = paneOf(w.name);
-      return `<a class="chip" ${pane ? `href="#/p/${encodeURIComponent(pane)}"` : ""}><span class="dot ${esc(workerStatus(w))}" title="${esc(STATUS_LABEL[workerStatus(w)] || "")}"></span>${esc(w.name)}<span class="k">${esc(KIND_LABEL[w.kind] || w.kind)}</span></a>`;
+      const pane = paneOf(w.name) || w.pane_id;
+      return `<a class="chip" ${pane ? `href="#/p/${encodeURIComponent(pane)}" title="点击查看 ${esc(w.name)} 的实时执行过程"` : ""}><span class="dot ${esc(workerStatus(w))}" title="${esc(STATUS_LABEL[workerStatus(w)] || "")}"></span>${esc(w.name)}<span class="k">${esc(KIND_LABEL[w.kind] || w.kind)}</span></a>`;
     }).join("");
     if (crewHTML !== prevCrew) crew.innerHTML = crewHTML;
     let html = "", prevRole = "";
@@ -2654,30 +2654,21 @@
     // background, nothing running) is listed under 最近 by its time, its dot
     // saying it is still open.
     const going = (e) => e.live && !!e.status && e.status !== "idle" && e.status !== "unknown" && !archivedSet.has(e.id);
-    const panes = state.agents.filter((a) => a.name !== ROUTER && a.status !== "blocked")
-      .map((a) => ({ rank: RANK[a.status] ?? 3, done: a.status === "done", html: itemHTML(a), on: view === "pane" && a.pane_id === current }));
-    const liveExt = ext.filter(going).map((e) => ({ rank: RANK[e.status] ?? 3, done: e.status === "done", html: extRow(e), on: view === "ext" && extCur === e.id }));
-    const live = [...panes, ...liveExt].sort((x, y) => x.rank - y.rank);
+    const live = state.agents.filter((a) => a.name !== ROUTER && a.status !== "blocked")
+      .map((a) => ({ rank: RANK[a.status] ?? 3, done: a.status === "done", html: itemHTML(a), on: view === "pane" && a.pane_id === current }))
+      .sort((x, y) => x.rank - y.rank);
     const busy = live.filter((x) => x.rank <= 1).length;
     $("#live-count").textContent = busy ? `${busy} 个在跑` : live.length || "";
     window.SwagPanels?.syncIdleReapButton?.($("#live-reap"), sup.workers, state.agents, api, esc, toast);
     window.SwagPanels?.renderLiveList?.($("#live-list"), live, liveAll, (v) => { liveAll = v; renderExt(); });
 
-    // 最近: newest first; Swag's own sessions are reached from its conversation.
+    // 客户端对话: all non-Swag direct client chats (Codex/Antigravity/Claude on each machine) grouped together.
     const deckRan = (name) => name === ROUTER || sup.workers.some((w) => w.name === name);
-    const allRecent = [
-      ...ext.filter((e) => !going(e)).map((e) => ({ id: e.id, t: new Date(extAt(e) || 0), html: extRow(e) })),
-      ...hist.filter((h) => !deckRan(h.name)).map((h) => ({ id: "h:" + h.id, t: new Date(h.ended), html: histRow(h) })),
-    ].sort((x, y) => y.t - x.t);
-    const recent = allRecent.filter((x) => !archivedSet.has(x.id));
-    const archived = allRecent.filter((x) => archivedSet.has(x.id));
-    let shown = extAll ? recent : recent.slice(0, RECENT_N);
-    const cur = view === "ext" && extCur && !shown.some((x) => x.id === extCur) && recent.find((x) => x.id === extCur);
-    if (cur) shown = [...shown, cur];
-    $("#recent-group").hidden = !recent.length && !archived.length;
-    $("#recent-list").innerHTML = shown.map((x) => x.html).join("")
-      + (recent.length > RECENT_N ? `<li><button type="button" class="more-row" data-act="ext-more">${extAll ? "收起" : `还有 ${recent.length - RECENT_N} 个`}</button></li>` : "")
-      + (archived.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archived.length})</summary><ul class="list">${archived.map((x) => x.html).join("")}</ul></details></li>` : "");
+    const allClients = [
+      ...ext.map((e) => ({ id: e.id, t: new Date(extAt(e) || 0), live: going(e) || !!e.live, machine: e.machine || "local", mLabel: machineName(e.machine) || "本机", html: extRow(e), on: view === "ext" && extCur === e.id })),
+      ...hist.filter((h) => !deckRan(h.name)).map((h) => ({ id: "h:" + h.id, t: new Date(h.ended), live: false, machine: h.machine || "local", mLabel: machineName(h.machine) || "本机", html: histRow(h), on: view === "ext" && extCur === "h:" + h.id })),
+    ].sort((x, y) => (Number(y.live) - Number(x.live)) || (y.t - x.t));
+    window.SwagPanels?.renderClientChats?.($("#recent-group"), $("#recent-list"), $("#client-tabs"), $("#client-count"), allClients.filter((x) => !archivedSet.has(x.id)), allClients.filter((x) => archivedSet.has(x.id)), { expanded: extAll, limit: RECENT_N, curId: view === "ext" ? extCur : "", esc, onChange: () => renderExt() });
   }
   // Look up the open session again in a moment (a few times at most).
   let extSoonT = null, extSoonN = 0;
@@ -3229,7 +3220,7 @@
   let screenFresh = true;
 
   // A plain shell has no conversation to show, so it opens on the screen.
-  const isShell = () => { const v = find(current); return !!v && !v.is_agent; };
+  const isShell = () => { const v = find(current); return !!v && (!v.is_agent || (!!v.kind && !/^(claude|codex|agy|antigravity|gemini)$/i.test(v.kind))); };
   let shellMode = null; // a shell's own pick; never overwrites the agent default
   const curMode = () => isShell() ? (shellMode || (mode === "chat" ? "screen" : mode)) : mode;
   function applyMode() {

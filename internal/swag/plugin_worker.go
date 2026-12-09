@@ -95,6 +95,28 @@ func (sp *Super) pluginWorkerPane(target string) (string, bool) {
 	return w.PaneID, true
 }
 
+// activePluginWorkersByPane returns active external-plugin workers indexed by
+// their herdr pane ID so Server.state can surface them as clickable AgentViews.
+func (sp *Super) activePluginWorkersByPane() map[string]*Worker {
+	if sp == nil {
+		return nil
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	var out map[string]*Worker
+	for _, w := range sp.st.Workers {
+		if w == nil || w.Ended || w.PaneID == "" || !isPluginKind(w.Kind) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]*Worker)
+		}
+		cp := *w
+		out[w.PaneID] = &cp
+	}
+	return out
+}
+
 func (s *Server) promptPluginPane(ctx context.Context, paneID, text string) error {
 	if paneID == "" {
 		return &HerdrError{Code: "agent_not_ready", Message: "plugin pane not ready yet"}
