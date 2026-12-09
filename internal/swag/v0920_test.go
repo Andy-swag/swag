@@ -1,0 +1,96 @@
+package swag
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestAcpBridgeScreenStatusNeverRegressesToStarting(t *testing.T) {
+	// Fresh bridge without ready banner is starting.
+	if st, ready := acpBridgeScreenStatus("connecting...\n", false); st != "starting" || ready {
+		t.Fatalf("fresh screen: got (%q, %v), want (starting, false)", st, ready)
+	}
+	// Once ready banner scrolled off the 25-line window, everReady keeps it working.
+	longOutput := "line 1: inspecting logs\nline 2: querying api\n"
+	if st, ready := acpBridgeScreenStatus(longOutput, true); st != "working" || !ready {
+		t.Fatalf("scrolled working screen: got (%q, %v), want (working, true)", st, ready)
+	}
+	// Explicit turn-done marker or prompt chevron marks idle.
+	if st, ready := acpBridgeScreenStatus("done output\n[swag-turn-done]\n", true); st != "idle" || !ready {
+		t.Fatalf("turn-done screen: got (%q, %v), want (idle, true)", st, ready)
+	}
+	if st, ready := acpBridgeScreenStatus("done output\n›\n", true); st != "idle" || !ready {
+		t.Fatalf("prompt screen: got (%q, %v), want (idle, true)", st, ready)
+	}
+}
+
+func TestIsHerdrNotRunning(t *testing.T) {
+	if !isHerdrNotRunning(os.ErrNotExist) {
+		t.Fatalf("expected ENOENT to be not-running")
+	}
+	if !isHerdrNotRunning(syscall.ECONNREFUSED) {
+		t.Fatalf("expected ECONNREFUSED to be not-running")
+	}
+	if isHerdrNotRunning(context.DeadlineExceeded) {
+		t.Fatalf("transient deadline exceeded should not trigger duplicate herdr server start")
+	}
+	if isHerdrNotRunning(syscall.EAGAIN) {
+		t.Fatalf("transient EAGAIN should not trigger duplicate herdr server start")
+	}
+}
+
+func TestWalkCodexRolloutsRecentAndCache(t *testing.T) {
+	root := t.TempDir()
+	oldDir := filepath.Join(root, "sessions", "2024", "01", "05")
+	newDir := filepath.Join(root, "sessions", "2026", "12", "09")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(newDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(oldDir, "rollout-2024-01-05-aaaa1111.jsonl")
+	newFile := filepath.Join(newDir, "rollout-2026-12-09-bbbb2222.jsonl")
+	if err := os.WriteFile(oldFile, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newFile, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Date(2024, 1, 5, 12, 0, 0, 0, time.UTC)
+	_ = os.Chtimes(oldFile, oldTime, oldTime)
+
+	var seen []string
+	walkCodexRolloutsRecent(root, time.Now().Add(-48*time.Hour), func(path string, _ time.Time) bool {
+		seen = append(seen, path)
+		return true
+	})
+	if len(seen) != 1 || seen[0] != newFile {
+		t.Fatalf("pruned walk got %v, want [%s]", seen, newFile)
+	}
+	if got := findCodexRolloutByID(root, "bbbb2222"); got != newFile {
+		t.Fatalf("findCodexRolloutByID first lookup = %q, want %q", got, newFile)
+	}
+	if got := findCodexRolloutByID(root, "bbbb2222"); got != newFile {
+		t.Fatalf("findCodexRolloutByID cached lookup = %q, want %q", got, newFile)
+	}
+}
+
+func TestQualityFirstRouterRotation(t *testing.T) {
+	// Short 10m idle with 60K tokens should NOT rotate under quality-first policy.
+	if reason := routerRotateReason("codex", ctxUsage{Used: 60000, Window: 400000}, 75, 10*time.Minute); reason != "" {
+		t.Fatalf("unexpected short-idle rotation: %q", reason)
+	}
+	// 3h idle with 160K tokens SHOULD rotate.
+	if reason := routerRotateReason("codex", ctxUsage{Used: 160000, Window: 400000}, 75, 3*time.Hour); reason == "" {
+		t.Fatalf("expected long-idle rotation at 3h / 160K")
+	}
+	// 250K hard cap triggers regardless of window size.
+	if reason := routerRotateReason("codex", ctxUsage{Used: 250000, Window: 1000000}, 75, 0); reason == "" {
+		t.Fatalf("expected 250K hard cap rotation")
+	}
+}

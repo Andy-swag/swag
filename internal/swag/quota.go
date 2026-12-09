@@ -106,10 +106,6 @@ func readCodexAccountMeta(home string) (acctKey, acctLabel string) {
 
 func parseCodexLatestQuota(home string) *SubscriptionQuota {
 	root := envOr("CODEX_HOME", filepath.Join(home, ".codex"))
-	files, err := filepath.Glob(filepath.Join(root, "sessions", "*", "*", "*", "rollout-*.jsonl"))
-	if err != nil || len(files) == 0 {
-		return nil
-	}
 	type fileMod struct {
 		path string
 		mod  time.Time
@@ -117,13 +113,22 @@ func parseCodexLatestQuota(home string) *SubscriptionQuota {
 	cutoff := time.Now().AddDate(0, 0, -7)
 	var list []fileMod
 	sessions7d := 0
-	for _, f := range files {
-		if fi, err := os.Stat(f); err == nil {
-			if !fi.ModTime().Before(cutoff) {
-				sessions7d++
-			}
-			list = append(list, fileMod{path: f, mod: fi.ModTime()})
+	walkCodexRolloutsRecent(root, cutoff, func(f string, mod time.Time) bool {
+		sessions7d++
+		if len(list) < 24 {
+			list = append(list, fileMod{path: f, mod: mod})
 		}
+		return true
+	})
+	if len(list) == 0 {
+		// Fallback when all rollouts are older than 7d: inspect the newest few.
+		walkCodexRolloutsRecent(root, time.Time{}, func(f string, mod time.Time) bool {
+			list = append(list, fileMod{path: f, mod: mod})
+			return len(list) < 8
+		})
+	}
+	if len(list) == 0 {
+		return nil
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].mod.After(list[j].mod) })
 

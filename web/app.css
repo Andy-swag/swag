@@ -369,17 +369,29 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 .sq-val.warn { color: #d97706; }
 .sq-val.bad { color: #dc2626; font-weight: 600; }
 .sq-bar {
+  position: relative;
   width: 100%;
   height: 4px;
   border-radius: 999px;
   background: rgba(127, 127, 127, 0.18);
-  overflow: hidden;
+  overflow: visible;
 }
 .sq-fill {
   display: block;
   height: 100%;
   border-radius: 999px;
   transition: width 0.25s ease;
+}
+.sq-pace {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--ink);
+  opacity: 0.48;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 .quota-pop {
   position: fixed;

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -37,10 +38,14 @@ func unixDialer(socket string) func(ctx context.Context) (net.Conn, error) {
 // dialHerdr connects to this computer's herdr. Nothing there (a restart, a
 // logout: herdr stopped with the session, Swag's service came back on its
 // own): start herdr's server in the background and try again.
+func isHerdrNotRunning(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
 func dialHerdr(ctx context.Context, socket string) (net.Conn, error) {
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", socket)
-	if err == nil || ctx.Err() != nil || !startHerdrServer() {
+	if err == nil || ctx.Err() != nil || !isHerdrNotRunning(err) || !startHerdrServer() {
 		return c, err
 	}
 	for i := 0; i < 40; i++ {

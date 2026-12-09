@@ -414,20 +414,16 @@ type codexRolloutEntry struct {
 
 func (s *Server) scanCodexRollouts(minSince time.Time) []codexRolloutEntry {
 	root := envOr("CODEX_HOME", filepath.Join(s.home, ".codex"))
-	files, _ := filepath.Glob(filepath.Join(root, "sessions", "*", "*", "*", "rollout-*.jsonl"))
-	out := make([]codexRolloutEntry, 0, len(files))
-	for _, f := range files {
-		fi, err := os.Stat(f)
-		if err != nil {
-			continue
-		}
+	var out []codexRolloutEntry
+	walkCodexRolloutsRecent(root, minSince, func(f string, mod time.Time) bool {
 		var id, cwd string
-		parsed := minSince.IsZero() || !fi.ModTime().Before(minSince)
+		parsed := minSince.IsZero() || !mod.Before(minSince)
 		if parsed {
 			id, cwd = codexMeta(f)
 		}
-		out = append(out, codexRolloutEntry{path: f, mod: fi.ModTime(), id: id, cwd: cwd, parsed: parsed})
-	}
+		out = append(out, codexRolloutEntry{path: f, mod: mod, id: id, cwd: cwd, parsed: parsed})
+		return true
+	})
 	return out
 }
 
@@ -437,8 +433,8 @@ func (s *Server) locateExternalCodex(e *External, p *proc, claimed map[string]bo
 	for i, a := range p.args {
 		if a == "resume" && i+1 < len(p.args) && conversationRe.MatchString(p.args[i+1]) {
 			wantID := p.args[i+1]
-			if m, _ := filepath.Glob(filepath.Join(root, "sessions", "*", "*", "*", "rollout-*"+wantID+".jsonl")); len(m) > 0 {
-				e.Session, e.path, e.format = wantID, m[0], "codex"
+			if p := findCodexRolloutByID(root, wantID); p != "" {
+				e.Session, e.path, e.format = wantID, p, "codex"
 				return
 			}
 			if index == nil {
@@ -536,11 +532,10 @@ func (s *Server) directCodexExternal(id, wantID string) *External {
 		return nil
 	}
 	root := envOr("CODEX_HOME", filepath.Join(s.home, ".codex"))
-	m, _ := filepath.Glob(filepath.Join(root, "sessions", "*", "*", "*", "rollout-*"+wantID+".jsonl"))
-	if len(m) == 0 {
+	p := findCodexRolloutByID(root, wantID)
+	if p == "" {
 		return nil
 	}
-	p := m[0]
 	fi, err := os.Stat(p)
 	if err != nil {
 		return nil

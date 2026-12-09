@@ -11,21 +11,39 @@ func isPluginKind(kind string) bool {
 	return k != "" && kinds[k] == ""
 }
 
-func acpBridgeScreenStatus(screen string) (status string, ready bool) {
+// acpBridgeScreenStatus classifies a plugin bridge pane screen.
+// everReady must be true once the worker has passed startup so that normal
+// output scrolling past the 25-line window never regresses status to "starting".
+func acpBridgeScreenStatus(screen string, everReady bool) (status string, ready bool) {
 	clean := stripANSI(screen)
-	if !strings.Contains(clean, "ready") {
-		return "starting", false
-	}
 	lastLine := ""
 	for _, ln := range strings.Split(clean, "\n") {
 		if t := strings.TrimSpace(ln); t != "" {
 			lastLine = t
 		}
 	}
-	if lastLine == "›" || strings.HasSuffix(lastLine, "›") {
+	if lastLine == "›" || strings.HasSuffix(lastLine, "›") || strings.Contains(clean, "[swag-turn-done]") {
 		return "idle", true
 	}
-	return "working", true
+	if everReady || strings.Contains(clean, "ready") || strings.Contains(clean, "›") {
+		return "working", true
+	}
+	return "starting", false
+}
+
+// stopPaneGracefully interrupts an active turn before closing the pane.
+// Plugin bridges (acp_bridge) listen for Ctrl-C to trigger session/cancel +
+// session/close, whereas interactive TUIs (codex/claude) expect Esc.
+func (s *Server) stopPaneGracefully(ctx context.Context, kind, paneID string) {
+	if paneID == "" {
+		return
+	}
+	key := "esc"
+	if isPluginKind(kind) {
+		key = "ctrl+c"
+	}
+	s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{key}}, nil)
+	sleepCtx(ctx, 700*time.Millisecond)
 }
 
 func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAgent) map[string]liveAgent {
@@ -33,9 +51,10 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		return live
 	}
 	type target struct {
-		name   string
-		kind   string
-		paneID string
+		name      string
+		kind      string
+		paneID    string
+		everReady bool
 	}
 	var list []target
 	sp.mu.Lock()
@@ -46,7 +65,8 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		if _, exists := live[w.Name]; exists {
 			continue
 		}
-		list = append(list, target{name: w.Name, kind: w.Kind, paneID: w.PaneID})
+		everReady := (w.Status != "" && w.Status != "starting") || !w.ReportAt.IsZero()
+		list = append(list, target{name: w.Name, kind: w.Kind, paneID: w.PaneID, everReady: everReady})
 	}
 	sp.mu.Unlock()
 	for _, t := range list {
@@ -56,7 +76,7 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		if err != nil {
 			continue
 		}
-		st, ready := acpBridgeScreenStatus(res.Text)
+		st, ready := acpBridgeScreenStatus(res.Text, t.everReady)
 		live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
 	}
 	return live
@@ -83,7 +103,7 @@ func (s *Server) promptPluginPane(ctx context.Context, paneID, text string) erro
 	if err != nil {
 		return err
 	}
-	st, ready := acpBridgeScreenStatus(res.Text)
+	st, ready := acpBridgeScreenStatus(res.Text, false)
 	if !ready {
 		return &HerdrError{Code: "agent_not_ready", Message: "plugin bridge initializing"}
 	}

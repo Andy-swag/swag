@@ -704,32 +704,32 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 	}
 
 	// 2g. External ACP plugin screen status detection prevents 1s false-exit kills.
-	if st, rdy := acpBridgeScreenStatus("Starting bridge...\n"); st != "starting" || rdy {
+	if st, rdy := acpBridgeScreenStatus("Starting bridge...\n", false); st != "starting" || rdy {
 		t.Fatalf("expected starting/false, got %s/%v", st, rdy)
 	}
-	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› "); st != "idle" || !rdy {
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› ", false); st != "idle" || !rdy {
 		t.Fatalf("expected idle/true at prompt, got %s/%v", st, rdy)
 	}
-	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› hello\nThinking..."); st != "working" || !rdy {
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\n› hello\nThinking...", false); st != "working" || !rdy {
 		t.Fatalf("expected working/true mid-turn, got %s/%v", st, rdy)
 	}
-	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\nResult OK\n[swag-turn-done]\n› "); st != "idle" || !rdy {
+	if st, rdy := acpBridgeScreenStatus("Plugin (model-a) ready\nResult OK\n[swag-turn-done]\n› ", false); st != "idle" || !rdy {
 		t.Fatalf("expected idle/true after turn-done, got %s/%v", st, rdy)
 	}
 
-	// 2h. Collie v0.3.36 absorbed: external URL loopback filter & per-engine cold-cache handover.
+	// 2h. Collie v0.3.36+v0.4.5 absorbed: external URL loopback filter & quality-first handover.
 	srvURL := &Server{publicURLs: []string{"http://127.0.0.1:7788", "http://192.168.1.50:7788"}}
 	if got := srvURL.externalWebBaseURL("http://127.0.0.1:17788"); got != "http://192.168.1.50:7788" {
 		t.Fatalf("expected non-loopback publicURL, got %q", got)
 	}
-	if r := routerRotateReason("codex", ctxUsage{Used: 52000, Window: 475000}, 60, 6*time.Minute); r == "" {
-		t.Fatalf("expected codex idle cold-cache rotation at 52K / 6m")
+	if r := routerRotateReason("codex", ctxUsage{Used: 52000, Window: 475000}, 75, 6*time.Minute); r != "" {
+		t.Fatalf("expected codex NOT to rotate at 52K / 6m under quality-first policy, got %q", r)
 	}
-	if r := routerRotateReason("antigravity", ctxUsage{Used: 52000, Window: 1000000}, 60, 6*time.Minute); r != "" {
-		t.Fatalf("expected antigravity NOT to rotate at 52K / 6m, got %q", r)
+	if r := routerRotateReason("antigravity", ctxUsage{Used: 160000, Window: 1000000}, 75, 3*time.Hour); r == "" {
+		t.Fatalf("expected long-idle rotation at 160K / 3h")
 	}
-	if r := routerRotateReason("codex", ctxUsage{Used: 155000, Window: 475000}, 60, time.Minute); r == "" {
-		t.Fatalf("expected 150K absolute token cap rotation")
+	if r := routerRotateReason("codex", ctxUsage{Used: 255000, Window: 475000}, 75, time.Minute); r == "" {
+		t.Fatalf("expected 250K absolute token cap rotation")
 	}
 
 	// 2i. Collie v0.4.x absorbed: Gzip + ETag 304, Worker EndedAt 12h retention, TimerRun 10-cap, MsgStates & Region-400.

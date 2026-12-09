@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	routerAutoHandoverCap = 150000
+	routerAutoHandoverCap = 250000
 )
 
 var routerIdleTrack struct {
@@ -21,12 +21,9 @@ var routerIdleTrack struct {
 }
 
 func idleColdCacheThreshold(kind string) (idleAfter time.Duration, minTokens int) {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "agy", "antigravity", "claude":
-		return 60 * time.Minute, 100000
-	default:
-		return 5 * time.Minute, 48000
-	}
+	// Quality-first policy (Collie v0.4.5): only rotate on long absence (>=3h)
+	// with substantial context (>=150K) so active multi-turn continuity stays intact.
+	return 3 * time.Hour, 150000
 }
 
 func routerRotateReason(kind string, u ctxUsage, pctLimit int, idleFor time.Duration) string {
@@ -77,7 +74,7 @@ func (sp *Super) rotateAtLocked() int {
 	case p < 0:
 		return 0
 	case p == 0:
-		return 60
+		return 75
 	default:
 		return p
 	}

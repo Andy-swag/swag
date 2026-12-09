@@ -41,6 +41,22 @@
     return "ok";
   }
 
+  function quotaPacing(w, nowMs) {
+    if (!w || typeof w !== "object") return null;
+    const mins = Number(w.window_minutes) || 0;
+    const ts = Number(w.resets_at) || 0;
+    const pct = Math.max(0, Math.min(100, Math.round(w.remain_percent ?? 0)));
+    if (mins <= 0 || ts <= 0 || pct <= 0) return null;
+    const resetMs = ts > 1e12 ? ts : ts * 1000;
+    const remMs = resetMs - nowMs;
+    const totalMs = mins * 60000;
+    if (remMs <= 0 || remMs >= totalMs) return null;
+    const expected = Math.max(2, Math.min(98, Math.round((remMs / totalMs) * 100)));
+    const delta = (pct - expected) || 0;
+    const status = Math.abs(delta) <= 2 ? "节奏持平" : (delta < 0 ? `消耗偏快 ${Math.abs(delta)}%` : `余量富余 ${delta}%`);
+    return { expected, delta, tip: `${status}（按周期线性估算当前应剩 ${expected}%）` };
+  }
+
   function pickPrimary(data) {
     const subs = Array.isArray(data?.subscriptions) ? data.subscriptions : [];
     const withWin = subs
@@ -108,9 +124,12 @@
             const pct = Math.max(0, Math.min(100, Math.round(w.remain_percent ?? 0)));
             const t = toneOf(pct);
             const reset = fmtReset(w.resets_at);
-            return `<div class="qp-win">
+            const pace = quotaPacing(w, Date.now());
+            const paceTick = pace ? `<span class="sq-pace" style="left:${pace.expected}%"></span>` : "";
+            const tipAttr = pace ? ` title="${esc(pace.tip)}"` : "";
+            return `<div class="qp-win"${tipAttr}>
               <div class="qp-whead"><span>${esc(w.label || "窗口")}</span><span class="sq-val ${t}">剩 ${pct}%${reset ? ` · ${esc(reset)}` : ""}</span></div>
-              <div class="sq-bar"><span class="sq-fill ${t}" style="width:${pct}%"></span></div>
+              <div class="sq-bar"><span class="sq-fill ${t}" style="width:${pct}%"></span>${paceTick}</div>
             </div>`;
           }).join("")
         : `${tags}<div class="qp-note">${esc(s.quota_note || (s.status === "ready" ? "已就绪" : s.status || "暂无窗口数据"))}</div>`;

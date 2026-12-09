@@ -684,8 +684,8 @@ func (s *Server) findTranscript(kind, sessKind, value, pane, cwd string) (path, 
 			return "", ""
 		}
 		root := envOr("CODEX_HOME", filepath.Join(s.home, ".codex"))
-		if m, _ := filepath.Glob(filepath.Join(root, "sessions", "*", "*", "*", "rollout-*"+value+".jsonl")); len(m) > 0 {
-			return m[len(m)-1], "codex"
+		if p := findCodexRolloutByID(root, value); p != "" {
+			return p, "codex"
 		}
 	case "agy":
 		brain := filepath.Join(s.agyCLIHome(), "brain")

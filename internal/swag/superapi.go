@@ -564,6 +564,10 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "unknown worker"})
 		return
 	}
+	if wk.Ended && wk.PaneID == "" && wk.WorkspaceID == "" {
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
 	if wk.Session == "" && wk.PaneID != "" {
 		// herdr does not always know (Antigravity): ask the pane's machine.
 		local, m := split(wk.PaneID)
@@ -573,13 +577,7 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 			sp.mu.Unlock()
 		}
 	}
-	if wk.PaneID != "" {
-		// Esc stops the turn it is on, the way you would before closing it:
-		// Codex's turn lives in a shared daemon and would carry on without
-		// its window.
-		s.herdr.Call(r.Context(), "pane.send_keys", map[string]any{"pane_id": wk.PaneID, "keys": []string{"esc"}}, nil)
-		time.Sleep(700 * time.Millisecond)
-	}
+	s.stopPaneGracefully(r.Context(), wk.Kind, wk.PaneID)
 	if kinds[wk.Kind] == "codex" && wk.Session != "" {
 		// Its turn runs in Codex's shared daemon and outlives the terminal.
 		if err := s.stopCodexTurn(r.Context(), wk.Machine, wk.Session); err != nil {
@@ -591,7 +589,7 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 	}
 	s.herdr.ForgetName(wk.Name)
 	sp.mu.Lock()
-	wk.Ended, wk.Status, wk.PaneID = true, "stopped", ""
+	wk.Ended, wk.EndedAt, wk.Status, wk.PaneID = true, time.Now(), "stopped", ""
 	for _, th := range sp.st.Threads {
 		th.Subscribers = remove(th.Subscribers, wk.Name)
 	}
