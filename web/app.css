@@ -789,6 +789,31 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 .reply-opt:active { transform: scale(.98); }
 .reply-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reply-opt:disabled { opacity: .45; pointer-events: none; }
+.reply-custom-btn { border-style: dashed; color: var(--fg-3); }
+.reply-custom-btn.open { border-style: solid; border-color: var(--accent); color: var(--accent); background: var(--bg-2); }
+.reply-custom {
+  flex: 1 0 100%; display: flex; align-items: center; gap: 6px;
+  max-inline-size: 460px; margin-top: 2px;
+}
+.reply-custom-in {
+  flex: 1; min-inline-size: 0; height: 34px; padding: 0 12px;
+  border: 1px solid var(--line-2); border-radius: 17px;
+  background: var(--bg); color: var(--fg); font: inherit; font-size: 13px;
+  transition: border-color .14s, box-shadow .14s;
+}
+.reply-custom-in:focus {
+  outline: none; border-color: var(--sakura-ring, var(--accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.reply-custom-in:disabled { opacity: .5; }
+.reply-custom-send {
+  flex: none; height: 34px; padding: 0 14px; border: 0; border-radius: 17px;
+  background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 500;
+  cursor: pointer; transition: opacity .14s, transform .1s;
+}
+.reply-custom-send:hover:not(:disabled) { opacity: .9; }
+.reply-custom-send:active { transform: scale(.97); }
+.reply-custom-send:disabled { opacity: .45; pointer-events: none; }
 @media (pointer: coarse) {
   .reply-opt { min-block-size: 44px; min-inline-size: 44px; padding: 8px 16px; border-radius: 22px; font-size: 14px; }
 }

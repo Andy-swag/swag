@@ -1408,7 +1408,7 @@
         if (opts.length) {
           if (!entryPending(idx, e.id)) return "";
           return `<div class="reply-opts" data-entry="${esc(e.id)}">${opts.map((o) =>
-            `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}</div>`;
+            `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}<button type="button" class="reply-opt reply-custom-btn" data-custom-opt>自定义…</button></div>`;
         }
         if (e.check && entryPending(idx, e.id)) {
           return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>已看</button></div>`;
@@ -1848,21 +1848,22 @@
     if (!sup.router?.alive) toast("正在唤醒 Swag…");
   }
 
-  $("#super-thread").addEventListener("click", async (ev) => {
-    const ack = ev.target.closest(".reply-ack[data-ack]");
-    if (ack) { ev.preventDefault(); dismissPending(ack.dataset.ack); return; }
-    const b = ev.target.closest(".reply-opt[data-opt]");
-    if (!b) return;
-    const grp = b.closest(".reply-opts[data-entry]");
-    if (!grp || grp.dataset.busy) return;
+  const sendReplyOpt = async (grp, text) => {
+    if (!grp || grp.dataset.busy || !text) return;
     grp.dataset.busy = "1";
-    grp.querySelectorAll("button").forEach((x) => { x.disabled = true; });
-    const id = grp.dataset.entry, text = b.dataset.opt;
+    grp.querySelectorAll("button,input").forEach((x) => { x.disabled = true; });
+    const id = grp.dataset.entry, e = chatEntries().find((x) => x.id === id);
     if (replyTo?.entry === id) setReply(null);
-    const e = chatEntries().find((x) => x.id === id);
     const sc = $("#super-thread")?.parentElement, keepScroll = !!(sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > AT_BOTTOM_PX);
     try { await sendSuper(text, e ? { entry: e.id, who: "Swag", text: e.text } : { entry: id, who: "Swag", text: "" }, false, { keepScroll }); }
-    catch (err) { delete grp.dataset.busy; grp.querySelectorAll("button").forEach((x) => { x.disabled = false; }); toast(err.message, "attn"); }
+    catch (err) { delete grp.dataset.busy; grp.querySelectorAll("button,input").forEach((x) => { x.disabled = false; }); toast(err.message, "attn"); }
+  };
+  $("#super-thread").addEventListener("click", (ev) => {
+    const ack = ev.target.closest(".reply-ack[data-ack]"), cus = ev.target.closest(".reply-custom-btn[data-custom-opt]");
+    if (ack) { ev.preventDefault(); dismissPending(ack.dataset.ack); return; }
+    if (cus) { window.SwagChat?.toggleCustomReplyOpt?.(cus.closest(".reply-opts[data-entry]"), cus, sendReplyOpt); return; }
+    const b = ev.target.closest(".reply-opt[data-opt]");
+    if (b) sendReplyOpt(b.closest(".reply-opts[data-entry]"), b.dataset.opt);
   });
 
   $("#pending-wrap").addEventListener("click", (ev) => {

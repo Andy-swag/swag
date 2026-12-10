@@ -629,10 +629,40 @@
     else startCodeMo();
   }
 
+  function toggleCustomReplyOpt(grp, btn, onSend) {
+    if (!grp || grp.dataset.busy) return;
+    const old = grp.querySelector(".reply-custom");
+    if (old) {
+      old.remove();
+      btn?.classList.remove("open");
+      return;
+    }
+    const form = document.createElement("form");
+    form.className = "reply-custom";
+    form.innerHTML = `<input type="text" class="reply-custom-in" placeholder="输入自定义回复，回车发送…" autocomplete="off"><button type="submit" class="reply-custom-send">发送</button>`;
+    grp.appendChild(form);
+    btn?.classList.add("open");
+    const inp = form.querySelector("input");
+    inp.focus();
+    inp.addEventListener("keydown", (k) => {
+      if (k.key === "Escape") {
+        form.remove();
+        btn?.classList.remove("open");
+      }
+    });
+    form.addEventListener("submit", (s) => {
+      s.preventDefault();
+      const v = inp.value.trim();
+      if (v) onSend(grp, v);
+      else inp.focus();
+    });
+  }
+
   window.SwagChat = {
     init,
     patchHTML,
     patchAskBox,
+    toggleCustomReplyOpt,
     syncAppBadge,
     fileChipLabel,
     formatTokens,
