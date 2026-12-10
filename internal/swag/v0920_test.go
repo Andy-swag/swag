@@ -110,3 +110,37 @@ func TestActivePluginWorkersByPane(t *testing.T) {
 		t.Fatalf("unexpected activePluginWorkersByPane: %+v", got)
 	}
 }
+
+func TestParseApprovalRuleBelowOptionsDoesNotLeakPriorOutput(t *testing.T) {
+	screen := "PRIOR TOOL OUTPUT LINE 1\nPRIOR TOOL OUTPUT LINE 2\n" +
+		"────────────────────────\n" +
+		"Run shell command?\n" +
+		"❯ 1. Yes\n" +
+		"  2. No\n" +
+		"────────────────────────\n" +
+		"  3. Chat about this\n" +
+		"────────────────────────\n"
+	a := parseApproval(screen)
+	if len(a.Choices) != 3 {
+		t.Fatalf("expected 3 choices, got %d (%+v)", len(a.Choices), a.Choices)
+	}
+	if a.Question != "Run shell command?" {
+		t.Fatalf("expected clean dialog question without prior tool output, got %q", a.Question)
+	}
+}
+
+func TestHubRestartInterruptNotFatal(t *testing.T) {
+	for _, line := range []string{
+		"Error: unexpected EOF during hub reconnect",
+		"hub 连接断开：EOF",
+		"Error: read tcp: connection reset by peer",
+		"Error: context canceled",
+	} {
+		if isAgentFatalError(line) {
+			t.Fatalf("expected transient hub-restart line not to be fatal: %q", line)
+		}
+	}
+	if !isAgentFatalError("API Error: unauthorized invalid api key") {
+		t.Fatalf("expected real auth failure to remain fatal")
+	}
+}

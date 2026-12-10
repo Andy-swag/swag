@@ -751,13 +751,14 @@ func parseApproval(screen string) Approval {
 	// Blank and frame lines become paragraph breaks (""), so the card can
 	// reflow the dialog's text; a long rule marks where the dialog begins.
 	var lines []string
-	top, width := 0, 0
+	var rules []int
+	width := 0
 	for _, l := range strings.Split(screen, "\n") {
 		width = max(width, cells(strings.TrimRight(l, " ")))
 		l = strings.TrimRight(strings.Trim(strings.TrimRight(l, " "), "│┃"), " ")
 		if frameRe.MatchString(l) {
 			if ruleRe.MatchString(l) {
-				top = len(lines)
+				rules = append(rules, len(lines))
 			}
 			if len(lines) > 0 && lines[len(lines)-1] != "" {
 				lines = append(lines, "")
@@ -906,6 +907,12 @@ func parseApproval(screen string) Approval {
 	if len(a.Choices) < 2 || len(a.Choices) > 9 {
 		a.Choices = nil
 	}
+	top := 0
+	for _, r := range rules {
+		if r < start {
+			top = r
+		}
+	}
 	from := start - 18
 	if top > from && top < start {
 		from = top
@@ -913,7 +920,7 @@ func parseApproval(screen string) Approval {
 	if from < 0 {
 		from = 0
 	}
-	a.Question = strings.Join(trimBlank(lines[from:start]), "\n")
+	a.Question = strings.Join(tailSlice(trimBlank(lines[from:start]), 16), "\n")
 	return a
 }
 
