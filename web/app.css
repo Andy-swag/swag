@@ -2400,7 +2400,9 @@ main.main { position: relative; overflow: hidden; }
   opacity: 0; transition: opacity .22s ease, filter .18s ease;
 }
 main.main > .view { position: relative; z-index: 1; }
-html[data-wp="1"] main.main > .view { background: transparent; }
+html[data-wp="1"] main.main > .view,
+html[data-wp="1"] .viewer.chatbg,
+html[data-wp="1"] .viewer[data-mode="chat"] { background: transparent; }
 html[data-wp="1"] .d-head {
   background: color-mix(in srgb, var(--bg) 78%, transparent);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);

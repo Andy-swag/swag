@@ -4,7 +4,7 @@
 
   const STORE_KEY = "swag.wallpaper.v1";
   const PRESET_SAKURA = "/wallpaper-sakura.jpg";
-  const DEFAULTS = { mode: "sakura", src: PRESET_SAKURA, opacity: 24, blur: 0 };
+  const DEFAULTS = { mode: "sakura", src: PRESET_SAKURA, opacity: 38, blur: 0 };
 
   function loadCfg() {
     try {
