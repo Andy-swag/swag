@@ -2932,6 +2932,7 @@
       </div>
       <p class="panel-intro">电脑和手机的连接管理在 <a href="#/devices">设备</a>。</p>
     </div>`;
+    window.SwagWallpaper?.mountPrefs?.(body.querySelector(".card"));
     if (restore) restoreSimpleScroll(body, restore);
   }
   $("#prefs-body").addEventListener("click", async (e) => {

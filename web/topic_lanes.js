@@ -23,56 +23,87 @@
     return fnv1a(String(key || "general")) % LANE_COUNT;
   }
 
-  function extractTopicKey(node) {
-    if (!node || node.nodeType !== 1) return null;
-    // Worker pill / event author / quoted thread label
-    const wLink = node.querySelector?.("[data-open-agent], .ev-who, .who");
-    if (wLink) {
-      const k = (wLink.getAttribute?.("data-open-agent") || wLink.textContent || "").trim();
-      if (k && k !== "Swag" && k !== "你" && k !== "system" && k !== "watchdog") {
-        return { key: k.toLowerCase(), label: k };
+  function extractEventTopic(el) {
+    const spans = el.querySelectorAll(":scope > span:not(.dot):not(.when):not(.wstate)");
+    const txt = [...spans].map((s) => s.textContent || "").join(" ").trim();
+    if (!txt) return null;
+    const m1 = txt.match(/^(?:派出|停止|恢复|取消|重启)\s+([a-zA-Z0-9][a-zA-Z0-9._-]{1,40})/);
+    if (m1) return { key: m1[1].toLowerCase(), label: m1[1] };
+    const m2 = txt.match(/^([a-zA-Z0-9][a-zA-Z0-9._-]{1,40})\s*(?:回报|已停止|出错|卡住|完成|等你确认|失败)/);
+    if (m2) return { key: m2[1].toLowerCase(), label: m2[1] };
+    return null;
+  }
+
+  function extractMsgTopic(msgEl, lastEvTopic) {
+    const re = msgEl.querySelector(":scope > a.re");
+    if (re) {
+      const who = (re.querySelector(".re-who")?.textContent || "").trim();
+      if (who && who !== "你" && who !== "Swag" && who !== "system" && who !== "watchdog") {
+        return { key: who.toLowerCase(), label: who };
       }
+      const gotoId = re.getAttribute("data-goto") || "";
+      const fullTxt = (re.getAttribute("title") || re.textContent || "").replace(who, "").trim();
+      const short = fullTxt.replace(/\s+/g, " ").slice(0, 14);
+      if (gotoId) return { key: "re:" + gotoId, label: short || "引用话题" };
+      if (short.length >= 2) return { key: "q:" + short, label: short };
     }
-    const reQ = node.querySelector?.(".re-q, .quote");
-    if (reQ) {
-      const txt = (reQ.textContent || "").replace(/^↩\s*/, "").trim().slice(0, 18);
-      if (txt.length >= 2) return { key: txt, label: txt };
+    // Check if an assistant reply directly follows a worker event or mentions that worker
+    if (lastEvTopic && msgEl.classList.contains("assistant")) {
+      const txt = (msgEl.textContent || "").toLowerCase();
+      if (txt.includes(lastEvTopic.key)) return lastEvTopic;
     }
     return null;
   }
 
-  function decorateNode(node) {
-    if (!node || node.nodeType !== 1) return;
-    if (!node.matches?.(".msg, .ev, [data-entry-id]")) return;
-    const info = extractTopicKey(node);
-    if (!info) return;
-    const idx = laneIndex(info.key);
-    if (node.getAttribute("data-tl-lane") !== String(idx)) {
-      node.setAttribute("data-tl-lane", String(idx));
+  function setLane(el, info, attachBadge) {
+    if (!info) {
+      el.removeAttribute("data-tl-lane");
+      return;
     }
-    if (!node.querySelector(".tl-badge") && node.matches(".msg")) {
-      const head = node.querySelector(".m-head, .msg-head, .meta");
-      if (head) {
+    const idx = laneIndex(info.key);
+    if (el.getAttribute("data-tl-lane") !== String(idx)) {
+      el.setAttribute("data-tl-lane", String(idx));
+    }
+    if (attachBadge) {
+      const acts = el.querySelector(":scope > .msg-acts");
+      if (acts && !acts.querySelector(".tl-badge")) {
         const badge = document.createElement("button");
         badge.type = "button";
         badge.className = "tl-badge";
-        badge.textContent = info.label.slice(0, 16);
+        badge.textContent = info.label.slice(0, 18);
         badge.title = `专注查看「${info.label}」`;
         badge.addEventListener("click", (e) => {
+          e.preventDefault();
           e.stopPropagation();
-          const eid = node.getAttribute("data-entry-id") || node.getAttribute("data-id") || "";
+          const eid = el.getAttribute("data-id") || "";
           if (eid && window.SwagChat?.openTopic) window.SwagChat.openTopic(eid);
         });
-        head.appendChild(badge);
+        acts.prepend(badge);
       }
     }
   }
 
-  function scan(root) {
-    if (!root || !root.querySelectorAll) return;
-    if (root.matches?.(".msg, .ev, [data-entry-id]")) decorateNode(root);
-    for (const el of root.querySelectorAll(".msg, .ev, [data-entry-id]")) {
-      decorateNode(el);
+  function scanThread() {
+    const thread = document.getElementById("super-thread");
+    if (!thread) return;
+    let lastEvTopic = null;
+    for (const child of thread.children) {
+      if (child.nodeType !== 1) continue;
+      if (child.classList.contains("event")) {
+        const info = extractEventTopic(child);
+        if (info) {
+          lastEvTopic = info;
+          setLane(child, info, false);
+        }
+      } else if (child.classList.contains("say")) {
+        const msg = child.querySelector(":scope > .msg.assistant");
+        if (msg) {
+          const info = extractMsgTopic(msg, lastEvTopic);
+          setLane(msg, info, !!info);
+        }
+      } else if (child.classList.contains("mine")) {
+        lastEvTopic = null;
+      }
     }
   }
 
@@ -99,25 +130,29 @@
       enabled = !enabled;
       try { localStorage.setItem(STORE_KEY, enabled ? "1" : "0"); } catch {}
       applyEnabled();
+      if (enabled) scanThread();
     });
     searchBtn.parentNode.insertBefore(btn, searchBtn);
     applyEnabled();
   }
 
+  let raf = 0;
+  function scheduleScan() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      scanThread();
+    });
+  }
+
   function init() {
     applyEnabled();
     mountToggle();
-    const thread = document.getElementById("super-thread") || document.body;
-    scan(thread);
-    if (typeof MutationObserver === "function") {
-      const mo = new MutationObserver((muts) => {
-        for (const m of muts) {
-          for (const n of m.addedNodes) {
-            if (n.nodeType === 1) scan(n);
-          }
-        }
-      });
-      mo.observe(thread, { childList: true, subtree: true });
+    scanThread();
+    const thread = document.getElementById("super-thread");
+    if (thread && typeof MutationObserver === "function") {
+      const mo = new MutationObserver(scheduleScan);
+      mo.observe(thread, { childList: true, subtree: false });
     }
   }
 
