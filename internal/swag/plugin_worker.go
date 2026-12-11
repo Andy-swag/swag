@@ -2,6 +2,7 @@ package swag
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -80,6 +81,22 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
 	}
 	return live
+}
+
+func (sp *Super) Report(name, text string) error {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	w := sp.st.Workers[name]
+	if w == nil {
+		return fmt.Errorf("unknown worker %s", name)
+	}
+	w.LastReport, w.ReportAt = text, time.Now()
+	if w.Ended {
+		return nil
+	}
+	sp.ingestLocked("worker", w.Thread, name, fmt.Sprintf("report from %s:\n%s", name, text), "", "", name)
+	sp.addEntryLocked("event", w.Thread, name+" 回报："+clip(text, 160), name, "done")
+	return nil
 }
 
 func (sp *Super) pluginWorkerPane(target string) (string, bool) {

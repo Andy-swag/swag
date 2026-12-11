@@ -2347,9 +2347,12 @@ select.picked { display: none; }
 .msg-st.st-missed { background: rgba(239,68,68,.12); color: #dc2626; }
 .tm-runs { font-size: 11px; margin-top: 4px; }
 
-/* ─────────────────────────── Sakura theme layer (v0.9.17) ─────────────────────────── */
+/* ─────────────────────────── Sakura theme layer (v0.9.17+) ─────────────────────────── */
 :root { --sakura-wash: color-mix(in srgb, var(--accent) 9%, var(--bg)); --sakura-ring: color-mix(in srgb, var(--accent) 38%, transparent); }
-::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; }
+.msg.user ::selection, .msg.user::selection { background: color-mix(in srgb, var(--accent) 34%, transparent); color: var(--fg); }
+:root[data-theme="dark"] ::selection { background: color-mix(in srgb, var(--accent) 42%, transparent); color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) ::selection { background: color-mix(in srgb, var(--accent) 42%, transparent); color: #fff; } }
 :focus-visible { outline: 2px solid var(--sakura-ring); outline-offset: 2px; }
 
 /* Brand marks: the icon is now a full-colour squircle, so no frame around it. */
@@ -2374,13 +2377,32 @@ select.picked { display: none; }
 .nav-item.active .name, .item.active .name { color: color-mix(in srgb, var(--accent) 70%, var(--fg)); }
 .item.active .glyph { color: var(--accent); }
 
-/* Chat: your bubbles carry the blossom, choices and focus follow it. */
+/* Chat: soft pale blush-white user bubbles, gentle contrast, clear selection. */
 .msg.user {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 86%, #fff) 0%, var(--accent) 100%);
-  box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+  background: linear-gradient(180deg, #FEF5F8 0%, #FCEBF1 100%);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+  box-shadow: 0 2px 10px -5px color-mix(in srgb, var(--accent) 22%, transparent);
 }
-:root[data-theme="dark"] .msg.user { background: var(--accent); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msg.user { background: var(--accent); } }
+.msg.user code, .msg.user .att span, .msg.user .att a {
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg));
+  color: var(--fg);
+}
+.msg.user .att a:hover { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); }
+:root[data-theme="dark"] .msg.user {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-2));
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  box-shadow: none;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .msg.user {
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-2));
+    color: var(--fg);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    box-shadow: none;
+  }
+}
 .reply-opt:hover { border-color: var(--sakura-ring); color: var(--fg); }
 .cbox:focus-within { border-color: var(--sakura-ring); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent); }
 .time-sep { letter-spacing: .02em; }

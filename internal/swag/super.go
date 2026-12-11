@@ -1278,19 +1278,6 @@ Notes:
 - Follow-ups from the owner arrive prefixed with [swag].`, w.Name, w.Thread, strings.TrimSpace(w.Task), bin)
 }
 
-func (sp *Super) Report(name, text string) error {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	w := sp.st.Workers[name]
-	if w == nil {
-		return fmt.Errorf("unknown worker %s", name)
-	}
-	w.LastReport, w.ReportAt = text, time.Now()
-	sp.ingestLocked("worker", w.Thread, name, fmt.Sprintf("report from %s:\n%s", name, text), "", "", name)
-	sp.addEntryLocked("event", w.Thread, name+" 回报："+clip(text, 160), name, "done")
-	return nil
-}
-
 func (sp *Super) workerByPane(pane string) string {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()

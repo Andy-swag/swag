@@ -33,6 +33,7 @@ var (
 	verificationReqRe = regexp.MustCompile(`(?i)(verification required|verify your account|complete verification|account verification required)`)
 	agentWarnRe          = regexp.MustCompile(`(?i)(⚠\s*\d+\s*warnings?|f2 to view|⚠\s*warning\b|update available|deprecated|model.?fallback|falling back to|migrations?\b)`)
 	hubRestartInterruptRe = regexp.MustCompile(`(?i)(hub 连接断开|connection reset by peer|broken pipe|unexpected eof|keepalive timeout|context canceled|server closed|transport is closing)`)
+	shellInitNoiseRe      = regexp.MustCompile(`(?i)(bash: warning: setlocale|zsh: command not found|direnv: (loading|export|error)|nvm is not compatible|conda: command not found|pyenv: (command not found|warning)|compinit: insecure directories)`)
 	activeInterruptRe  = regexp.MustCompile(`(?i)(esc to interrupt|ctrl\+c to interrupt|press esc to cancel)`)
 	brailleSpinnerRe   = regexp.MustCompile(`[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]`)
 	activeGlyphRe      = regexp.MustCompile(`^[✻✶✳✽✢·•*]\s+\S+`)
@@ -44,7 +45,7 @@ var (
 
 func isAgentFatalError(line string) bool {
 	s := strings.TrimSpace(line)
-	if s == "" || hubRestartInterruptRe.MatchString(s) {
+	if s == "" || hubRestartInterruptRe.MatchString(s) || shellInitNoiseRe.MatchString(s) {
 		return false
 	}
 	if agentFatalErrRe.MatchString(s) {

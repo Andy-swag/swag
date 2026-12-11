@@ -143,4 +143,32 @@ func TestHubRestartInterruptNotFatal(t *testing.T) {
 	if !isAgentFatalError("API Error: unauthorized invalid api key") {
 		t.Fatalf("expected real auth failure to remain fatal")
 	}
+	for _, line := range []string{
+		"bash: warning: setlocale: LC_ALL: cannot change locale",
+		"zsh: command not found: compdef",
+		"direnv: error .envrc is blocked",
+	} {
+		if isAgentFatalError(line) {
+			t.Fatalf("expected shell init noise not to be fatal: %q", line)
+		}
+	}
+}
+
+func TestReportOnEndedWorkerDoesNotIngest(t *testing.T) {
+	sp := &Super{
+		st: &State{
+			Workers: map[string]*Worker{
+				"done-wk": {Name: "done-wk", Thread: "chat:main", Ended: true},
+			},
+		},
+	}
+	if err := sp.Report("done-wk", "late ghost report"); err != nil {
+		t.Fatalf("Report returned error: %v", err)
+	}
+	if sp.st.Workers["done-wk"].LastReport != "late ghost report" {
+		t.Fatalf("expected LastReport updated")
+	}
+	if len(sp.st.Entries) != 0 || len(sp.st.Triggers) != 0 {
+		t.Fatalf("ended worker report should not pollute entries or triggers: entries=%d trigs=%d", len(sp.st.Entries), len(sp.st.Triggers))
+	}
 }

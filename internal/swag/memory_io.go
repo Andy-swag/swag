@@ -397,7 +397,7 @@ func cliMemory(args []string) error {
 		}
 		req, _ := http.NewRequest("GET", base+"/api/super/memory/export", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
-		resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+		resp, err := (&http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
 		if err != nil {
 			return err
 		}
@@ -448,7 +448,7 @@ func cliMemory(args []string) error {
 		req, _ := http.NewRequest("POST", u, bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Content-Type", "application/zip")
-		resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+		resp, err := (&http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
 		if err != nil {
 			return err
 		}
