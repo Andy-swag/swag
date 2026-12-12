@@ -257,3 +257,15 @@ func TestPluginHealthyProbe(t *testing.T) {
 		t.Fatal("expected plugin without health_command to pass when binary exists")
 	}
 }
+
+func TestSameAgentKindDistinguishesPlugins(t *testing.T) {
+	if !sameAgentKind("antigravity", "agy") {
+		t.Fatal("built-in alias antigravity/agy should match")
+	}
+	if !sameAgentKind("plugin-a", "plugin-a") {
+		t.Fatal("identical plugin kinds should match")
+	}
+	if sameAgentKind("plugin-a", "plugin-b") {
+		t.Fatal("distinct plugins must never share default model via empty kinds[] lookup")
+	}
+}

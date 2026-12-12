@@ -14,6 +14,21 @@ func isPluginKind(kind string) bool {
 	return k != "" && kinds[k] == ""
 }
 
+// sameAgentKind reports whether two agent kind names resolve to the same
+// built-in or plugin kind. Built-in aliases (e.g. antigravity/agy) match,
+// while distinct external plugins (both absent from kinds[]) never collide.
+func sameAgentKind(a, b string) bool {
+	ka := kinds[strings.ToLower(strings.TrimSpace(a))]
+	if ka == "" {
+		ka = strings.ToLower(strings.TrimSpace(a))
+	}
+	kb := kinds[strings.ToLower(strings.TrimSpace(b))]
+	if kb == "" {
+		kb = strings.ToLower(strings.TrimSpace(b))
+	}
+	return ka != "" && ka == kb
+}
+
 // isPaneGoneErr reports whether a herdr.Read error definitively means the pane
 // no longer exists, as opposed to a transient timeout or transport hiccup.
 func isPaneGoneErr(err error) bool {

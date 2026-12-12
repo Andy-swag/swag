@@ -1173,7 +1173,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 
 	// The default model applies to the default kind of worker.
 	sp.mu.Lock()
-	if kinds[kind] == kinds[sp.st.Settings.WorkerKind] {
+	if sameAgentKind(kind, sp.st.Settings.WorkerKind) {
 		if model == "" {
 			model = sp.st.Settings.WorkerModel
 		}
