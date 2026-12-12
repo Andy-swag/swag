@@ -208,3 +208,52 @@ func TestReportRevivesTransientlyGoneWorker(t *testing.T) {
 		t.Fatalf("expected report ingested to entries and triggers, got entries=%d trigs=%d", len(sp.st.Entries), len(sp.st.Triggers))
 	}
 }
+
+func TestWorkerConfirmedGoneHysteresisAndListFailure(t *testing.T) {
+	h := newHerdr("/tmp/nonexistent.sock", "hub", "/tmp")
+	sp := &Super{
+		s:  &Server{herdr: h},
+		st: &State{Workers: map[string]*Worker{}},
+	}
+	w := &Worker{Name: "wk-1", Machine: "nodeA", Status: "working"}
+
+	// While agent.list recently failed for nodeA, worker is never marked gone.
+	h.failedList["nodeA"] = time.Now()
+	for i := 0; i < 5; i++ {
+		if sp.workerConfirmedGoneLocked(w) {
+			t.Fatalf("must not mark worker gone while machine list failed (iter %d)", i)
+		}
+	}
+	delete(h.failedList, "nodeA")
+
+	// Requires workerGoneMissThreshold consecutive healthy misses.
+	if sp.workerConfirmedGoneLocked(w) {
+		t.Fatal("first miss should not mark gone")
+	}
+	if sp.workerConfirmedGoneLocked(w) {
+		t.Fatal("second miss should not mark gone")
+	}
+	// Seeing the worker resets the counter.
+	sp.clearWorkerMissLocked(w.Name)
+	if sp.workerConfirmedGoneLocked(w) || sp.workerConfirmedGoneLocked(w) {
+		t.Fatal("counter should reset after clearWorkerMissLocked")
+	}
+	if !sp.workerConfirmedGoneLocked(w) {
+		t.Fatal("third consecutive miss should confirm gone")
+	}
+}
+
+func TestPluginHealthyProbe(t *testing.T) {
+	okSpec := &AgentPluginSpec{ID: "p-ok", Command: "/bin/sh", HealthCommand: []string{"-c", "exit 0"}}
+	if !pluginHealthy(okSpec) {
+		t.Fatal("expected healthy plugin probe to pass")
+	}
+	badSpec := &AgentPluginSpec{ID: "p-bad", Command: "/bin/sh", HealthCommand: []string{"-c", "exit 1"}}
+	if pluginHealthy(badSpec) {
+		t.Fatal("expected failing plugin health probe to fail")
+	}
+	noProbe := &AgentPluginSpec{ID: "p-np", Command: "/bin/sh"}
+	if !pluginHealthy(noProbe) {
+		t.Fatal("expected plugin without health_command to pass when binary exists")
+	}
+}

@@ -64,18 +64,36 @@ type Herdr struct {
 	runs     map[string][2]string
 	saveRuns func(map[string][2]string)
 
-	asks map[string]askCheck // pane → recent look at an "idle" screen
+	asks       map[string]askCheck // pane → recent look at an "idle" screen
+	failedList map[string]time.Time
 }
 
 func newHerdr(socket, hostname, home string) *Herdr {
 	return &Herdr{
-		local:  &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialer(socket)}},
-		remote: map[string]*Machine{},
-		names:  map[string]string{},
-		named:  map[string]string{},
-		runs:   map[string][2]string{},
-		asks:   map[string]askCheck{},
+		local:      &Machine{ID: "", Name: hostname, Home: home, Local: true, conn: &herdrConn{dial: unixDialer(socket)}},
+		remote:     map[string]*Machine{},
+		names:      map[string]string{},
+		named:      map[string]string{},
+		runs:       map[string][2]string{},
+		asks:       map[string]askCheck{},
+		failedList: map[string]time.Time{},
 	}
+}
+
+// MachineListFailed reports whether the latest agent.list fan-out for id failed
+// within the given window, so callers do not treat a transient RPC timeout as
+// every worker on that machine having exited.
+func (h *Herdr) MachineListFailed(id string, within time.Duration) bool {
+	if h == nil {
+		return false
+	}
+	if id == "hub" || (h.local != nil && id == h.local.ID) {
+		id = ""
+	}
+	h.mu.RLock()
+	at, ok := h.failedList[id]
+	h.mu.RUnlock()
+	return ok && time.Since(at) <= within
 }
 
 type askCheck struct {
@@ -463,19 +481,33 @@ func (h *Herdr) fanOut(ctx context.Context, method string) (json.RawMessage, err
 	var localErr error
 	ok := 0
 	byMachine := map[string][]json.RawMessage{}
+	failedIDs := map[string]bool{}
 	for i := 0; i < n; i++ {
 		r := <-ch
 		if r.err != nil {
 			if r.id == "" {
 				localErr = r.err
 			}
+			failedIDs[r.id] = true
 			continue
 		}
 		ok++
 		byMachine[r.id] = r.items
 	}
+	now := time.Now()
 	h.mu.Lock()
 	h.local.Online = localErr == nil
+	if method == "agent.list" {
+		if h.failedList == nil {
+			h.failedList = map[string]time.Time{}
+		}
+		for id := range failedIDs {
+			h.failedList[id] = now
+		}
+		for id := range byMachine {
+			delete(h.failedList, id)
+		}
+	}
 	h.mu.Unlock()
 	if ok == 0 && localErr != nil {
 		return nil, localErr

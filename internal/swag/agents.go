@@ -25,7 +25,7 @@ func detectAgents(home string) []string {
 		}
 	}
 	for _, p := range listAgentPlugins(home) {
-		if pluginBinaryAvailable(p) && !slices.Contains(out, p.ID) {
+		if pluginHealthy(p) && !slices.Contains(out, p.ID) {
 			out = append(out, p.ID)
 		}
 	}
@@ -94,10 +94,21 @@ func localAgents(home string, wait bool) []string {
 // machine, or nil. A list that isn't known yet lets it try.
 func (s *Server) agentMissing(machine, kind string) error {
 	name := agentNames[kind]
+	isPlugin := false
 	if name == "" {
-		return nil
+		if p := findAgentPlugin(s.home, kind); p != nil {
+			name, isPlugin = p.Label, true
+		} else {
+			return nil
+		}
 	}
 	if machine == "" {
+		if isPlugin {
+			if p := findAgentPlugin(s.home, kind); pluginHealthy(p) {
+				return nil
+			}
+			return fmt.Errorf("这台电脑上的 %s 不可用或未就绪", name)
+		}
 		if findBin(kind, s.home) != "" {
 			return nil
 		}
@@ -106,6 +117,9 @@ func (s *Server) agentMissing(machine, kind string) error {
 	m, err := s.herdr.machine(machine)
 	if err != nil || m.Agents == nil || slices.Contains(m.Agents, kind) {
 		return nil
+	}
+	if isPlugin {
+		return fmt.Errorf("%s 上的 %s 不可用或未就绪", m.Name, name)
 	}
 	return fmt.Errorf("%s 上没装 %s（找不到 %s 命令）", m.Name, name, kind)
 }

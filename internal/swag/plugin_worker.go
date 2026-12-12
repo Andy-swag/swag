@@ -68,6 +68,34 @@ func (s *Server) stopPaneGracefully(ctx context.Context, kind, paneID string) {
 	sleepCtx(ctx, 700*time.Millisecond)
 }
 
+const workerGoneMissThreshold = 3
+
+// workerConfirmedGoneLocked applies transient-failure protection and consecutive-tick
+// hysteresis before declaring a worker's herdr pane gone.
+func (sp *Super) workerConfirmedGoneLocked(w *Worker) bool {
+	if w == nil {
+		return false
+	}
+	if sp.s != nil && sp.s.herdr != nil && sp.s.herdr.MachineListFailed(w.Machine, 15*time.Second) {
+		return false
+	}
+	if sp.missCount == nil {
+		sp.missCount = map[string]int{}
+	}
+	sp.missCount[w.Name]++
+	if sp.missCount[w.Name] < workerGoneMissThreshold {
+		return false
+	}
+	delete(sp.missCount, w.Name)
+	return true
+}
+
+func (sp *Super) clearWorkerMissLocked(name string) {
+	if sp.missCount != nil {
+		delete(sp.missCount, name)
+	}
+}
+
 func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAgent) map[string]liveAgent {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil {
 		return live

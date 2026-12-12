@@ -57,6 +57,7 @@ type Super struct {
 	lastScreen  map[string]screenMark
 	transcripts map[string]*transcript
 	noAgent     map[string]time.Time // worker → since when its pane has had no agent in it
+	missCount   map[string]int       // worker → consecutive ticks absent from liveAgents
 	pinnedCache map[string]*Entry    // older pinned entries resolved from SQLite
 	approvals   *approvalStore       // one-time outbound action approval tokens
 	notifyBuf   []notice
@@ -397,7 +398,7 @@ func (sp *Super) tick(parent context.Context) {
 		}
 		a, alive := live[w.Name]
 		if !alive {
-			if w.Status != "starting" && w.Status != "failed" && sp.machineOnline(w.Machine) {
+			if w.Status != "starting" && w.Status != "failed" && sp.machineOnline(w.Machine) && sp.workerConfirmedGoneLocked(w) {
 				if w.Status == "blocked" {
 					sp.syncLarkResolve([]string{"blocked:" + w.Name}, "会话已结束")
 				}
@@ -407,6 +408,7 @@ func (sp *Super) tick(parent context.Context) {
 			}
 			continue
 		}
+		sp.clearWorkerMissLocked(w.Name)
 		// No agent in the pane for a while: it failed to start (a broken
 		// install, a bad flag) or quit. Messages for it would wait forever.
 		if a.Kind == "" {

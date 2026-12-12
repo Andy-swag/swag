@@ -32,6 +32,7 @@ type AgentPluginSpec struct {
 	Args          []string          `json:"args,omitempty"`
 	Env           map[string]string `json:"env,omitempty"`
 	ModelsCommand []string          `json:"models_command,omitempty"`
+	HealthCommand []string          `json:"health_command,omitempty"`
 	QuotaURL      string            `json:"quota_url,omitempty"`
 	DefaultModel  string            `json:"default_model,omitempty"`
 	ModelEnv      string            `json:"model_env,omitempty"`
@@ -153,6 +154,31 @@ func pluginBinaryAvailable(p *AgentPluginSpec) bool {
 	}
 	_, err := exec.LookPath(p.Command)
 	return err == nil
+}
+
+// pluginHealthy verifies binary availability and, when health_command is
+// configured in the plugin spec, runs a bounded probe so nodes with an
+// unconfigured/offline daemon do not advertise the plugin as dispatchable.
+func pluginHealthy(p *AgentPluginSpec) bool {
+	if !pluginBinaryAvailable(p) {
+		return false
+	}
+	if len(p.HealthCommand) == 0 {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.Command, p.HealthCommand...)
+	if len(p.Env) > 0 {
+		env := os.Environ()
+		for k, v := range p.Env {
+			if pluginEnvKeyRe.MatchString(k) {
+				env = append(env, k+"="+v)
+			}
+		}
+		cmd.Env = env
+	}
+	return cmd.Run() == nil
 }
 
 func parsePluginModelsJSON(raw []byte) []ModelOpt {
