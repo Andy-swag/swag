@@ -735,6 +735,14 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 #v-swag .mine .msg-acts .t { margin: 0 6px 0 0; }
 #v-swag .mine:hover .msg-acts, #v-swag .mine .msg.show-time + .msg-acts { opacity: 1; pointer-events: auto; }
 .msg-acts button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.msg-acts button.tl-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: auto; height: 22px; max-width: 148px; padding: 0 8px; margin-right: 4px;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  color: var(--fg-2); font-size: 11px; line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none;
+}
 .msg-acts button:hover { background: var(--bg-2, rgba(127,127,127,.12)); color: var(--fg); }
 .msg-acts button.pin-btn.on { color: var(--pin); }
 .msg-acts button.pin-btn.on .pin-body { fill: color-mix(in srgb, currentColor 22%, transparent); }
