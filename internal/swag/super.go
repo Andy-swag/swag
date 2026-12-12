@@ -58,6 +58,7 @@ type Super struct {
 	transcripts map[string]*transcript
 	noAgent     map[string]time.Time // worker → since when its pane has had no agent in it
 	pinnedCache map[string]*Entry    // older pinned entries resolved from SQLite
+	approvals   *approvalStore       // one-time outbound action approval tokens
 	notifyBuf   []notice
 	notifyAt    time.Time
 	lastReap    time.Time

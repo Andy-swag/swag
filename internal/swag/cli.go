@@ -171,6 +171,10 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	var opts flagList
 	fs.Var(&opts, "opt", "quick-reply choice button for the human (repeatable)")
 	check := fs.Bool("check", false, "mark as needing the human's review or action (without --opt)")
+	appAct := fs.String("approval-action", "", "bind an approval action namespace to this reply")
+	appTgt := fs.String("approval-target", "", "bind an approval target to this reply")
+	appSHA := fs.String("approval-sha256", "", "bind a payload sha256 to this reply")
+	appOpt := fs.String("approve-option", "", "option label that activates the approval token")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -191,6 +195,14 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	}
 	if *check {
 		body["check"] = true
+	}
+	if *appAct != "" {
+		body["approval_action"] = *appAct
+		body["approval_target"] = *appTgt
+		body["approval_sha256"] = *appSHA
+		if *appOpt != "" {
+			body["approve_option"] = *appOpt
+		}
 	}
 	return body, nil
 }

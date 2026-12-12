@@ -24,6 +24,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/events", s.superEvents)
 	api("POST /api/super/say", s.superSay)
 	api("POST /api/super/reply", s.superReply)
+	api("POST /api/super/approvals/consume", s.superApprovalConsume)
 	api("POST /api/super/dismiss", s.superDismiss)
 	api("POST /api/super/pin", s.superPin)
 	api("POST /api/super/recall", s.superRecall)
@@ -250,7 +251,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	e := sp.addEntryReLocked("user", mainThread, body.Text, "", "", re)
 	text := appendSaySourceContext(body.Text, body.SourceLabel, body.SourceURL, body.SourceContext)
 	if re != nil { // which of your messages they mean: Swag need not guess
-		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text
+		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text + sp.handleApprovalPickLocked(re, body.Text)
 	}
 	st := sp.st.Settings
 	var hint []string
@@ -291,24 +292,19 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Text    string   `json:"text"`
-		Thread  string   `json:"thread"`
-		Re      string   `json:"re"`
-		Options []string `json:"options"`
-		Check   bool     `json:"check"`
+		Text, Thread, Re string
+		Options          []string `json:"options"`
+		Check            bool     `json:"check"`
+		approvalScope
 	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if strings.TrimSpace(body.Text) == "" {
-		writeJSON(w, 400, map[string]any{"error": "empty reply"})
-		return
-	}
+	if !decode(w, r, &body) { return }
+	if strings.TrimSpace(body.Text) == "" { writeJSON(w, 400, map[string]any{"error": "empty reply"}); return }
+	sc, err := normalizeApprovalScope(body.approvalScope, body.Options)
+	if err != nil { writeJSON(w, 400, map[string]any{"error": err.Error()}); return }
 	e, warn := s.sup.Reply(body.Thread, body.Text, body.Re, body.Options, body.Check)
+	_ = s.sup.issueApprovalForEntry(e.ID, sc)
 	res := map[string]any{"ok": true, "entry": e.ID}
-	if warn != "" {
-		res["warning"] = warn
-	}
+	if warn != "" { res["warning"] = warn }
 	writeJSON(w, 200, res)
 }
 
