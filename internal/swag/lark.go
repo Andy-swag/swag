@@ -547,7 +547,7 @@ func (s *Server) applyQuickReply(reID, opt string) {
 	e := sp.addEntryReLocked("user", mainThread, opt, "", "", re)
 	text := opt
 	if re != nil {
-		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text
+		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text + sp.handleApprovalPickLocked(re, opt)
 	}
 	sp.ingestLocked("chat", mainThread, "you", text, "", "", e.ID)
 	sp.mu.Unlock()
