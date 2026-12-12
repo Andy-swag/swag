@@ -172,3 +172,39 @@ func TestReportOnEndedWorkerDoesNotIngest(t *testing.T) {
 		t.Fatalf("ended worker report should not pollute entries or triggers: entries=%d trigs=%d", len(sp.st.Entries), len(sp.st.Triggers))
 	}
 }
+
+func TestIsPaneGoneErr(t *testing.T) {
+	if !isPaneGoneErr(&HerdrError{Code: "pane_not_found", Message: "closed"}) {
+		t.Fatal("expected pane_not_found to be gone")
+	}
+	if !isPaneGoneErr(&HerdrError{Code: "agent_not_found", Message: "missing"}) {
+		t.Fatal("expected agent_not_found to be gone")
+	}
+	if isPaneGoneErr(context.DeadlineExceeded) {
+		t.Fatal("timeout must not be treated as pane gone")
+	}
+	if isPaneGoneErr(&HerdrError{Code: "machine_offline", Message: "offline"}) {
+		t.Fatal("machine_offline must not be treated as pane gone")
+	}
+}
+
+func TestReportRevivesTransientlyGoneWorker(t *testing.T) {
+	sp := &Super{
+		st: &State{
+			Workers: map[string]*Worker{
+				"gone-wk": {Name: "gone-wk", Thread: "chat:main", Ended: true, Status: "gone"},
+			},
+			Threads: map[string]*Thread{},
+		},
+	}
+	if err := sp.Report("gone-wk", "audit finished with full evidence"); err != nil {
+		t.Fatalf("Report returned error: %v", err)
+	}
+	w := sp.st.Workers["gone-wk"]
+	if w.Ended || w.Status != "idle" {
+		t.Fatalf("expected transiently-gone worker revived on report, got ended=%v status=%q", w.Ended, w.Status)
+	}
+	if len(sp.st.Entries) != 1 || len(sp.st.Triggers) != 1 {
+		t.Fatalf("expected report ingested to entries and triggers, got entries=%d trigs=%d", len(sp.st.Entries), len(sp.st.Triggers))
+	}
+}

@@ -2,14 +2,35 @@ package swag
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
 func isPluginKind(kind string) bool {
 	k := strings.TrimSpace(kind)
 	return k != "" && kinds[k] == ""
+}
+
+// isPaneGoneErr reports whether a herdr.Read error definitively means the pane
+// no longer exists, as opposed to a transient timeout or transport hiccup.
+func isPaneGoneErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var he *HerdrError
+	if errors.As(err, &he) {
+		switch he.Code {
+		case "pane_not_found", "agent_not_found", "workspace_not_found":
+			return true
+		case "machine_offline":
+			return false
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "pane not found") || strings.Contains(msg, "no such pane")
 }
 
 // acpBridgeScreenStatus classifies a plugin bridge pane screen.
@@ -52,34 +73,75 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		return live
 	}
 	type target struct {
-		name      string
-		kind      string
-		paneID    string
-		everReady bool
+		name       string
+		kind       string
+		paneID     string
+		prevStatus string
+		everReady  bool
+		endedGone  bool
 	}
 	var list []target
+	now := time.Now()
 	sp.mu.Lock()
 	for _, w := range sp.st.Workers {
-		if w == nil || w.Ended || w.PaneID == "" || !isPluginKind(w.Kind) {
+		if w == nil || w.PaneID == "" || !isPluginKind(w.Kind) {
 			continue
 		}
 		if _, exists := live[w.Name]; exists {
 			continue
 		}
+		endedGone := w.Ended
+		if w.Ended {
+			// Allow recently-gone plugin workers to self-heal if their pane is still alive.
+			if w.Status != "gone" || (!w.EndedAt.IsZero() && now.Sub(w.EndedAt) > 2*time.Hour) {
+				continue
+			}
+		}
 		everReady := (w.Status != "" && w.Status != "starting") || !w.ReportAt.IsZero()
-		list = append(list, target{name: w.Name, kind: w.Kind, paneID: w.PaneID, everReady: everReady})
+		list = append(list, target{
+			name:       w.Name,
+			kind:       w.Kind,
+			paneID:     w.PaneID,
+			prevStatus: w.Status,
+			everReady:  everReady,
+			endedGone:  endedGone,
+		})
 	}
 	sp.mu.Unlock()
-	for _, t := range list {
-		rctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		res, err := sp.s.herdr.Read(rctx, t.paneID, "recent_unwrapped", "text", 25)
-		cancel()
-		if err != nil {
-			continue
-		}
-		st, ready := acpBridgeScreenStatus(res.Text, t.everReady)
-		live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
+	if len(list) == 0 {
+		return live
 	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, t := range list {
+		wg.Add(1)
+		go func(t target) {
+			defer wg.Done()
+			rctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			res, err := sp.s.herdr.Read(rctx, t.paneID, "recent_unwrapped", "text", 25)
+			cancel()
+			if err != nil {
+				if t.endedGone || isPaneGoneErr(err) {
+					return
+				}
+				// Transient read timeout / transport hiccup: preserve last-known live
+				// status instead of falsely declaring a running plugin worker gone.
+				st := t.prevStatus
+				if st == "" || st == "gone" {
+					st = "working"
+				}
+				mu.Lock()
+				live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: t.everReady, Kind: t.kind}
+				mu.Unlock()
+				return
+			}
+			st, ready := acpBridgeScreenStatus(res.Text, t.everReady)
+			mu.Lock()
+			live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
+			mu.Unlock()
+		}(t)
+	}
+	wg.Wait()
 	return live
 }
 
@@ -92,7 +154,12 @@ func (sp *Super) Report(name, text string) error {
 	}
 	w.LastReport, w.ReportAt = text, time.Now()
 	if w.Ended {
-		return nil
+		if w.Status != "gone" {
+			return nil
+		}
+		// A worker that was transiently marked gone just reported back: revive it
+		// so its report is never silently dropped.
+		w.Ended, w.EndedAt, w.Status = false, time.Time{}, "idle"
 	}
 	sp.ingestLocked("worker", w.Thread, name, fmt.Sprintf("report from %s:\n%s", name, text), "", "", name)
 	sp.addEntryLocked("event", w.Thread, name+" 回报："+clip(text, 160), name, "done")
