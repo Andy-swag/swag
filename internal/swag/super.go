@@ -841,23 +841,11 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 		sp.routerReadsFresh()
 		lctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		targetMachine := ""
-		workDir := sp.routerDir()
-		if routerMachineWant != "" && routerMachineWant != "hub" {
-			if mid := sp.s.machineByName(routerMachineWant); mid != "" {
-				if dir, err := sp.pushDreamWork(lctx, mid); err == nil && dir != "" {
-					targetMachine = mid
-					workDir = dir
-				} else {
-					log.Printf("router machine %s sync failed (falling back to hub): %v", routerMachineWant, err)
-				}
-			}
+		resolvedKind, targetMachine, workDir, err := sp.resolveRoleLaunchTarget(lctx, kind, routerMachineWant, true)
+		var paneID string
+		if err == nil {
+			paneID, _, err = sp.s.startAgentWithProfile(lctx, targetMachine, resolvedKind, routerName, workDir, routerLabel, args, routerProfile)
 		}
-		resolvedKind := resolveFleetAgentKind(sp.s, kind)
-		if resolvedKind == "" {
-			resolvedKind = kinds[kind]
-		}
-		paneID, _, err := sp.s.startAgentWithProfile(lctx, targetMachine, resolvedKind, routerName, workDir, routerLabel, args, routerProfile)
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		var he *HerdrError

@@ -210,10 +210,11 @@ func TestPendingDismissPersistenceAgeAndTrimmedQuote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp2 := &Super{s: srv, db: db, dir: dir, st: reloaded, subs: map[chan struct{}]bool{}}
-	srv.sup = sp2
+	srv2 := &Server{token: "tok", home: dir, web: fstest.MapFS{}}
+	sp2 := &Super{s: srv2, db: db, dir: dir, st: reloaded, subs: map[chan struct{}]bool{}}
+	srv2.sup = sp2
 
-	snap := srv.superState(t.Context())
+	snap := srv2.superState(t.Context())
 	if len(snap.Pending) != 1 || snap.Pending[0].ID != eKeep.ID {
 		t.Fatalf("pending after restart = %+v, want only %s", snap.Pending, eKeep.ID)
 	}

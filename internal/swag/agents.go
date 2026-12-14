@@ -1,6 +1,7 @@
 package swag
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -93,19 +94,29 @@ func localAgents(home string, wait bool) []string {
 // agentMissing says why kind (herdr's: claude, codex, agy) can't start on
 // machine, or nil. A list that isn't known yet lets it try.
 func (s *Server) agentMissing(machine, kind string) error {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		return errors.New("未识别的 agent 类型（可能目标插件节点尚未上线）")
+	}
 	name := agentNames[kind]
 	isPlugin := false
 	if name == "" {
 		if p := findAgentPlugin(s.home, kind); p != nil {
 			name, isPlugin = p.Label, true
+		} else if isPluginKind(kind) {
+			name, isPlugin = kind, true
 		} else {
 			return nil
 		}
 	}
 	if machine == "" {
 		if isPlugin {
-			if p := findAgentPlugin(s.home, kind); pluginHealthy(p) {
+			p := findAgentPlugin(s.home, kind)
+			if p != nil && pluginHealthy(p) {
 				return nil
+			}
+			if p == nil {
+				return fmt.Errorf("这台电脑上没装 %s 插件", name)
 			}
 			return fmt.Errorf("这台电脑上的 %s 不可用或未就绪", name)
 		}

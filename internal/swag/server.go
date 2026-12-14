@@ -696,6 +696,10 @@ func (s *Server) startAgent(ctx context.Context, machine, herdrKind, name, cwd, 
 }
 
 func (s *Server) startAgentWithProfile(ctx context.Context, machine, herdrKind, name, cwd, label string, args []string, authProfile string) (paneID, wsID string, err error) {
+	herdrKind = strings.TrimSpace(herdrKind)
+	if herdrKind == "" {
+		return "", "", errors.New("未识别的 agent 类型（可能目标插件节点尚未上线）")
+	}
 	if err := s.agentMissing(machine, herdrKind); err != nil {
 		return "", "", err
 	}

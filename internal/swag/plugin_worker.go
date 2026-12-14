@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +96,78 @@ func (sp *Super) updatePluginRouterState(paneID, status string, ready bool) {
 func isPluginKind(kind string) bool {
 	k := strings.TrimSpace(kind)
 	return k != "" && kinds[k] == ""
+}
+
+func onlineMachineByName(s *Server, want string) *Machine {
+	if s == nil || s.herdr == nil {
+		return nil
+	}
+	want = strings.TrimSpace(want)
+	if want == "" || want == "hub" || want == "local" {
+		return nil
+	}
+	for _, m := range s.herdr.Machines() {
+		if !m.Local && m.Online && (m.ID == want || strings.EqualFold(m.Name, want)) {
+			cp := m
+			return &cp
+		}
+	}
+	return nil
+}
+
+// resolveRoleLaunchTarget resolves kind, target machine, and workDir for Router
+// or Dream. Plugin kinds targeting a remote node refuse to fall back silently
+// to Hub when the node is offline or hasn't advertised the plugin yet.
+func (sp *Super) resolveRoleLaunchTarget(ctx context.Context, kind, wantMachine string, pushWork bool) (resolvedKind, targetMachine, workDir string, err error) {
+	kind = strings.TrimSpace(kind)
+	wantMachine = strings.TrimSpace(wantMachine)
+	workDir = sp.routerDir()
+	plugin := isPluginKind(kind)
+	localHasPlugin := false
+	if plugin && sp.s != nil {
+		if p := findAgentPlugin(sp.s.home, kind); p != nil && pluginHealthy(p) {
+			localHasPlugin = true
+		}
+	}
+
+	if wantMachine != "" && wantMachine != "hub" && wantMachine != "local" {
+		m := onlineMachineByName(sp.s, wantMachine)
+		if m == nil {
+			if plugin && !localHasPlugin {
+				return "", "", "", fmt.Errorf("目标节点 %s 暂离线，等待重连后再启动 %s", wantMachine, kind)
+			}
+			log.Printf("role machine %s offline (falling back to hub)", wantMachine)
+		} else if plugin && m.Agents != nil && !slices.Contains(m.Agents, kind) {
+			return "", "", "", fmt.Errorf("节点 %s 尚未上报插件 %s（或插件未就绪）", wantMachine, kind)
+		} else if pushWork {
+			if dir, perr := sp.pushDreamWork(ctx, m.ID); perr == nil && dir != "" {
+				targetMachine = m.ID
+				workDir = dir
+			} else {
+				if plugin && !localHasPlugin {
+					return "", "", "", fmt.Errorf("同步工作目录到 %s 失败（%v），暂不回落到无 %s 插件的 Hub", wantMachine, perr, kind)
+				}
+				log.Printf("role machine %s sync failed (falling back to hub): %v", wantMachine, perr)
+			}
+		} else {
+			targetMachine = m.ID
+		}
+	}
+
+	resolvedKind = resolveFleetAgentKind(sp.s, kind)
+	if resolvedKind == "" {
+		resolvedKind = kinds[kind]
+	}
+	if resolvedKind == "" {
+		if targetMachine != "" && plugin {
+			return "", "", "", fmt.Errorf("节点 %s 尚未上报插件 %s（或插件未就绪）", wantMachine, kind)
+		}
+		if kind == "" {
+			return "", "", "", errors.New("未配置有效的 agent 类型")
+		}
+		return "", "", "", fmt.Errorf("未识别或暂不可用的 agent 插件 %s", kind)
+	}
+	return resolvedKind, targetMachine, workDir, nil
 }
 
 // sameAgentKind reports whether two agent kind names resolve to the same

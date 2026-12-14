@@ -217,18 +217,13 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 	}
 	sp.dream = &dreamRun{at: time.Now(), reason: reason}
 	st := sp.st.Settings
-	kind := st.DreamKind
-	resolvedKind := resolveFleetAgentKind(sp.s, kind)
-	if resolvedKind == "" {
-		kind = st.RouterKind
-		resolvedKind = resolveFleetAgentKind(sp.s, kind)
-		if resolvedKind == "" {
-			resolvedKind = kinds[kind]
-		}
+	kind := strings.TrimSpace(st.DreamKind)
+	if kind == "" {
+		kind = strings.TrimSpace(st.RouterKind)
 	}
 	sp.dream.kind = kind
 	sp.dream.model = st.DreamModel
-	isPlugin := kinds[kind] == ""
+	isPlugin := isPluginKind(kind)
 	sp.dream.isPlugin = isPlugin
 	args := sp.dreamArgsLocked(kind)
 	dreamMachineWant := strings.TrimSpace(st.DreamMachine)
@@ -255,6 +250,10 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 				sp.addEntryLocked("event", mainThread, "整理记忆没能开始："+err.Error(), "", "error")
 			}
 			sp.mu.Unlock()
+		}
+		if _, _, _, err := sp.resolveRoleLaunchTarget(bg, kind, dreamMachineWant, false); err != nil {
+			fail(err)
+			return
 		}
 		// Swag's current session ends here; its log is part of what gets reviewed.
 		if live, ok := sp.liveAgents(bg); ok {
@@ -283,24 +282,17 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 			return
 		}
 		os.MkdirAll(filepath.Join(sp.routerDir(), "dreams"), 0o700)
-		targetMachine := ""
-		workDir := sp.routerDir()
-		if dreamMachineWant != "" && dreamMachineWant != "hub" {
-			if mid := sp.s.machineByName(dreamMachineWant); mid != "" {
-				if dir, err := sp.pushDreamWork(bg, mid); err == nil && dir != "" {
-					targetMachine = mid
-					workDir = dir
-					sp.mu.Lock()
-					if sp.dream != nil {
-						sp.dream.machine = mid
-					}
-					sp.mu.Unlock()
-				} else {
-					log.Printf("dream push to %s failed (falling back to hub): %v", dreamMachineWant, err)
-				}
-			} else {
-				log.Printf("dream machine %s offline (falling back to hub)", dreamMachineWant)
+		resolvedKind, targetMachine, workDir, err := sp.resolveRoleLaunchTarget(bg, kind, dreamMachineWant, true)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if targetMachine != "" {
+			sp.mu.Lock()
+			if sp.dream != nil {
+				sp.dream.machine = targetMachine
 			}
+			sp.mu.Unlock()
 		}
 		paneID, _, err := sp.s.startAgentWithProfile(bg, targetMachine, resolvedKind, dreamName, workDir, dreamLabel, args, dreamProfile)
 		if err != nil {

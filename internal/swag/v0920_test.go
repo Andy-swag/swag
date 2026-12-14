@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -301,5 +302,64 @@ func TestPluginRouterStateTracking(t *testing.T) {
 	sp.setPluginRouterPaneLocked("w11:p1@compute", "codex")
 	if pane, ok := sp.pluginWorkerPane(routerName); ok || pane != "" {
 		t.Fatalf("built-in codex router must not register as plugin router, got %q ok=%v", pane, ok)
+	}
+}
+
+func TestStartAgentRejectsEmptyKind(t *testing.T) {
+	s := &Server{home: t.TempDir()}
+	if _, _, err := s.startAgentWithProfile(context.Background(), "", "", "test", t.TempDir(), "test", nil, ""); err == nil {
+		t.Fatal("expected error for empty herdrKind")
+	}
+	if _, _, err := s.startAgentWithProfile(context.Background(), "", "   ", "test", t.TempDir(), "test", nil, ""); err == nil {
+		t.Fatal("expected error for whitespace herdrKind")
+	}
+}
+
+func TestAgentMissingPluginKinds(t *testing.T) {
+	h := &Herdr{local: &Machine{Local: true}, remote: map[string]*Machine{
+		"compute": {ID: "compute", Name: "compute", Online: true, Agents: []string{"codex", "plugin-a"}},
+		"mac":     {ID: "mac", Name: "mac", Online: true, Agents: []string{"codex"}},
+	}}
+	s := &Server{home: t.TempDir(), herdr: h}
+
+	if err := s.agentMissing("", ""); err == nil {
+		t.Fatal("expected error for empty kind")
+	}
+	if err := s.agentMissing("", "plugin-a"); err == nil || !strings.Contains(err.Error(), "没装") {
+		t.Fatalf("expected missing local plugin error, got %v", err)
+	}
+	if err := s.agentMissing("compute", "plugin-a"); err != nil {
+		t.Fatalf("expected compute with plugin-a to pass, got %v", err)
+	}
+	if err := s.agentMissing("mac", "plugin-a"); err == nil || !strings.Contains(err.Error(), "不可用") {
+		t.Fatalf("expected mac without plugin-a to fail, got %v", err)
+	}
+}
+
+func TestResolveRoleLaunchTargetPluginGuards(t *testing.T) {
+	h := &Herdr{local: &Machine{Local: true}, remote: map[string]*Machine{}}
+	s := &Server{home: t.TempDir(), herdr: h}
+	sp := &Super{s: s, dir: t.TempDir()}
+
+	// 1) Remote node offline for plugin kind: must not fall back to Hub with empty kind.
+	if rk, tm, _, err := sp.resolveRoleLaunchTarget(context.Background(), "plugin-a", "compute", false); err == nil || rk != "" || tm != "" {
+		t.Fatalf("expected offline error for remote plugin router, got rk=%q tm=%q err=%v", rk, tm, err)
+	}
+
+	// 2) Built-in kind still falls back to Hub when remote node is offline.
+	if rk, tm, _, err := sp.resolveRoleLaunchTarget(context.Background(), "codex", "compute", false); err != nil || rk != "codex" || tm != "" {
+		t.Fatalf("expected built-in codex fallback to hub, got rk=%q tm=%q err=%v", rk, tm, err)
+	}
+
+	// 3) Remote node online without advertising plugin yet: fail-closed with clear error.
+	h.remote["compute"] = &Machine{ID: "compute", Name: "compute", Online: true, Agents: []string{"codex"}}
+	if rk, _, _, err := sp.resolveRoleLaunchTarget(context.Background(), "plugin-a", "compute", false); err == nil || rk != "" {
+		t.Fatalf("expected plugin-not-ready error, got rk=%q err=%v", rk, err)
+	}
+
+	// 4) Remote node online and advertising plugin-a: resolves cleanly.
+	h.remote["compute"].Agents = []string{"codex", "plugin-a"}
+	if rk, tm, _, err := sp.resolveRoleLaunchTarget(context.Background(), "plugin-a", "compute", false); err != nil || rk != "plugin-a" || tm != "compute" {
+		t.Fatalf("expected plugin-a on compute, got rk=%q tm=%q err=%v", rk, tm, err)
 	}
 }
