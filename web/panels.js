@@ -2040,5 +2040,61 @@
       + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : "");
   }
 
-  window.SwagPanels = { renderUsage, renderPool, renderInbox, renderTodos, recallMsg, syncIdleReapButton, mountRolesSection, renderLiveList, renderClientChats, openMemoryImportModal };
+  function registerWrappedTermLinks(term) {
+    if (!term || typeof term.registerLinkProvider !== "function" || term._swagWrappedLinks) return;
+    term._swagWrappedLinks = true;
+    const URL_RE = /https?:\/\/[^\s"'<>`]+/g;
+    const CONT_RE = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/;
+    const trimEnd = (u) => u.replace(/[.,;:!?)\]}'"`]+$/g, "");
+    term.registerLinkProvider({
+      provideLinks(lineNumber, callback) {
+        const buf = term.buffer?.active;
+        if (!buf) { callback(undefined); return; }
+        const row0 = lineNumber - 1;
+        const line = buf.getLine(row0);
+        if (!line) { callback(undefined); return; }
+        const cols = term.cols || 80;
+        const text = line.translateToString(true);
+        const links = [];
+        // Stitch wrapped URLs starting on this row and continuing onto subsequent rows.
+        URL_RE.lastIndex = 0;
+        let m;
+        while ((m = URL_RE.exec(text)) !== null) {
+          let full = m[0];
+          let endX = m.index + full.length;
+          let endY = lineNumber;
+          let curRow = row0;
+          let curText = text;
+          // If match reaches near the right margin, stitch continuation rows (up to 4).
+          for (let step = 0; step < 4 && (m.index + full.length >= cols - 2 || curText.length >= cols - 2); step++) {
+            const nextLine = buf.getLine(curRow + 1);
+            if (!nextLine) break;
+            const nextText = nextLine.translateToString(true);
+            if (!nextText || /^\s/.test(nextText)) break;
+            const cm = CONT_RE.exec(nextText);
+            if (!cm || !cm[0]) break;
+            full += cm[0];
+            endY = curRow + 2;
+            endX = cm[0].length;
+            curRow++;
+            curText = nextText;
+            if (cm[0].length < cols - 2) break;
+          }
+          const clean = trimEnd(full);
+          if (clean.length < 10) continue;
+          const trimmed = full.length - clean.length;
+          if (endY === lineNumber) endX = Math.max(m.index + 1, endX - trimmed);
+          else endX = Math.max(1, endX - trimmed);
+          links.push({
+            range: { start: { x: m.index + 1, y: lineNumber }, end: { x: endX, y: endY } },
+            text: clean,
+            activate: (_ev, uri) => { window.open(uri, "_blank", "noopener,noreferrer"); },
+          });
+        }
+        callback(links.length ? links : undefined);
+      },
+    });
+  }
+
+  window.SwagPanels = { renderUsage, renderPool, renderInbox, renderTodos, recallMsg, syncIdleReapButton, mountRolesSection, renderLiveList, renderClientChats, registerWrappedTermLinks, openMemoryImportModal };
 })();

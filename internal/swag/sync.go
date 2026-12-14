@@ -511,14 +511,17 @@ func (sp *Super) syncMemoryMirrors(ctx context.Context, pullFirst bool) map[stri
 		wg.Add(1)
 		go func(m Machine) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
 			err := sp.s.nodeJSON(cctx, m.ID, "POST", "/api/node/memory-mirror", map[string]any{"files": files}, nil)
 			mu.Lock()
 			if err != nil {
 				results[m.Name] = "error: " + err.Error()
-				log.Printf("memory-mirror sync to %s: %v", m.Name, err)
+				if shouldLogMirrorErr(m.Name) {
+					log.Printf("memory-mirror sync to %s: %v", m.Name, err)
+				}
 			} else {
+				clearMirrorErr(m.Name)
 				results[m.Name] = fmt.Sprintf("ok (%d files)", len(files))
 			}
 			mu.Unlock()

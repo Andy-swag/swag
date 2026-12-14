@@ -203,6 +203,10 @@ func (s *Server) externalSessions() []*External {
 		if kind == "" || p.tty == "" || strings.HasPrefix(p.tty, "?") {
 			continue
 		}
+		// Skip Codex persistent MCP/app-server helper daemons (grpc+stdio://, mcp-server).
+		if kind == "codex" && isCodexHelperProc(p.args) {
+			continue
+		}
 		// One agent can be a wrapper plus its real process; keep the outer one.
 		if parent := ps[p.ppid]; parent != nil && externalKinds[parent.name] == kind {
 			continue

@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
+	"strings"
 	"time"
+
+	"github.com/Andy-swag/swag/web"
 )
 
 // defaultLocalUI is where a node serves the hub's web UI on its own computer.
@@ -33,6 +38,12 @@ func startLocalUI(ctx context.Context, addr, hub string) string {
 		return ""
 	}
 	proxy := &httputil.ReverseProxy{
+		Transport: &http.Transport{
+			Proxy:                 nil, // reach the hub directly on LAN/VPN, never through local HTTP_PROXY
+			MaxIdleConns:          32,
+			IdleConnTimeout:       60 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Header.Del("X-Forwarded-For")
@@ -47,6 +58,7 @@ func startLocalUI(ctx context.Context, addr, hub string) string {
 			w.Write([]byte("连不上 hub（" + hub + "）：" + err.Error() + "\n"))
 		},
 	}
+	handler := localUIHandler(web.FS, proxy)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Printf("本机界面没有启动（%s）：%v", addr, err)
@@ -54,8 +66,8 @@ func startLocalUI(ctx context.Context, addr, hub string) string {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	local := fmt.Sprintf("http://127.0.0.1:%d", port)
-	log.Printf("本机界面：%s （转发到 %s；在 Chrome 里可以安装成 app）", local, hub)
-	hs := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
+	log.Printf("本机界面：%s （静态资源本地直出，API 转发到 %s）", local, hub)
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sc, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -68,6 +80,35 @@ func startLocalUI(ctx context.Context, addr, hub string) string {
 		}
 	}()
 	return local
+}
+
+// localUIHandler serves embedded static web assets locally in 0ms so the UI
+// stays snappy even over slow/high-latency VPN links, while forwarding API,
+// auth-query (?t= / ?pair=), and SSE requests to the remote hub.
+func localUIHandler(staticFS fs.FS, proxy http.Handler) http.Handler {
+	fileServer := http.FileServer(http.FS(staticFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+			r.URL.Query().Get("t") == "" && r.URL.Query().Get("pair") == "" &&
+			!strings.HasPrefix(r.URL.Path, "/api/") &&
+			!strings.HasPrefix(r.URL.Path, "/ws") {
+			clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+			if clean == "" {
+				clean = "index.html"
+			}
+			if f, err := staticFS.Open(clean); err == nil {
+				fi, statErr := f.Stat()
+				f.Close()
+				if statErr == nil && !fi.IsDir() {
+					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					fileServer.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 // localApp: if the browser asking runs on a computer with a local UI (a node

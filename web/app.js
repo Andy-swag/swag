@@ -3279,6 +3279,7 @@
     term.attachCustomWheelEventHandler(() => false);
     $("#screen").addEventListener("touchmove", (e) => e.stopPropagation(), { capture: true, passive: true });
     term.open($("#screen"));
+    window.SwagPanels?.registerWrappedTermLinks?.(term);
     term.onData(typeIntoPane);
     term.onSelectionChange(() => {
       if (!term.hasSelection() && pendingScreen && curMode() === "screen") {
