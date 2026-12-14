@@ -625,13 +625,13 @@ func journalName(at time.Time) string { return at.Format("2006-01-02-1504") }
 func (sp *Super) dreamArgsLocked(kind string) []string {
 	st := sp.st.Settings
 	model, effort := st.DreamModel, st.DreamEffort
-	if model == "" && kinds[kind] == kinds[st.WorkerKind] && st.WorkerModel != "" {
+	if model == "" && sameAgentKind(kind, st.WorkerKind) && st.WorkerModel != "" {
 		model, effort = st.WorkerModel, st.WorkerEffort
-	} else if model == "" && kinds[kind] == kinds[st.RouterKind] {
+	} else if model == "" && sameAgentKind(kind, st.RouterKind) {
 		model, effort = st.RouterModel, st.RouterEffort
 	}
 	var args []string
-	if kinds[kind] == kinds[st.RouterKind] {
+	if sameAgentKind(kind, st.RouterKind) {
 		args = append(args, st.RouterArgs...)
 	}
 	args = append(args, modelArgs(kind, model, effort)...)

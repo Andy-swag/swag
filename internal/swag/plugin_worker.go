@@ -2,12 +2,94 @@ package swag
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 )
+
+type pluginRouterState struct {
+	PaneID    string `json:"pane_id"`
+	Kind      string `json:"kind"`
+	Status    string `json:"-"`
+	EverReady bool   `json:"-"`
+	Loaded    bool   `json:"-"`
+}
+
+func (sp *Super) pluginRouterLocked() *pluginRouterState {
+	if sp == nil {
+		return nil
+	}
+	if sp.routerPlugin == nil && sp.db != nil {
+		var raw string
+		st := &pluginRouterState{Loaded: true}
+		if sp.db.QueryRow(`SELECT v FROM kv WHERE k='router_plugin'`).Scan(&raw) == nil && raw != "" {
+			if json.Unmarshal([]byte(raw), st) == nil && st.PaneID != "" && isPluginKind(st.Kind) {
+				st.Status = "idle"
+				st.EverReady = true
+			} else {
+				st.PaneID, st.Kind = "", ""
+			}
+		}
+		sp.routerPlugin = st
+	}
+	if sp.routerPlugin == nil || sp.routerPlugin.PaneID == "" || !isPluginKind(sp.routerPlugin.Kind) {
+		return nil
+	}
+	return sp.routerPlugin
+}
+
+func (sp *Super) setPluginRouterPaneLocked(paneID, kind string) {
+	if sp == nil {
+		return
+	}
+	if paneID == "" || !isPluginKind(kind) {
+		sp.clearPluginRouterPaneLocked()
+		return
+	}
+	st := &pluginRouterState{PaneID: paneID, Kind: kind, Status: "starting", Loaded: true}
+	sp.routerPlugin = st
+	if sp.db != nil {
+		if b, err := json.Marshal(st); err == nil {
+			sp.db.Exec(`INSERT INTO kv(k,v) VALUES('router_plugin',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+		}
+	}
+}
+
+func (sp *Super) clearPluginRouterPaneLocked() {
+	if sp == nil {
+		return
+	}
+	sp.routerPlugin = &pluginRouterState{Loaded: true}
+	if sp.db != nil {
+		sp.db.Exec(`DELETE FROM kv WHERE k='router_plugin'`)
+	}
+}
+
+func (sp *Super) clearPluginRouterPane() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	sp.clearPluginRouterPaneLocked()
+	sp.mu.Unlock()
+}
+
+func (sp *Super) updatePluginRouterState(paneID, status string, ready bool) {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	if sp.routerPlugin != nil && sp.routerPlugin.PaneID == paneID {
+		sp.routerPlugin.Status = status
+		if ready {
+			sp.routerPlugin.EverReady = true
+		}
+	}
+	sp.mu.Unlock()
+}
 
 func isPluginKind(kind string) bool {
 	k := strings.TrimSpace(kind)
@@ -59,8 +141,30 @@ func acpBridgeScreenStatus(screen string, everReady bool) (status string, ready 
 			lastLine = t
 		}
 	}
-	if lastLine == "›" || strings.HasSuffix(lastLine, "›") || strings.Contains(clean, "[swag-turn-done]") {
+	if lastLine == "›" || strings.HasSuffix(lastLine, "›") || lastLine == "[swag-turn-done]" {
 		return "idle", true
+	}
+	if idx := strings.LastIndex(clean, "[swag-turn-done]"); idx >= 0 {
+		after := clean[idx+len("[swag-turn-done]"):]
+		onlyIdleTail := true
+		for _, ln := range strings.Split(after, "\n") {
+			t := strings.TrimSpace(ln)
+			if t == "" || t == "›" || strings.HasSuffix(t, "›") {
+				continue
+			}
+			// Bridge stderr telemetry (e.g. "› plugin-acp: prompt done ...")
+			// may print immediately after the prompt once a turn completes.
+			trimmed := strings.TrimSpace(strings.TrimPrefix(t, "›"))
+			if strings.Contains(trimmed, "-acp: prompt done") || strings.HasPrefix(trimmed, "acp: prompt done") {
+				continue
+			}
+			onlyIdleTail = false
+			break
+		}
+		if onlyIdleTail {
+			return "idle", true
+		}
+		return "working", true
 	}
 	if everReady || strings.Contains(clean, "ready") || strings.Contains(clean, "›") {
 		return "working", true
@@ -122,10 +226,23 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		prevStatus string
 		everReady  bool
 		endedGone  bool
+		isRouter   bool
 	}
 	var list []target
 	now := time.Now()
 	sp.mu.Lock()
+	if rp := sp.pluginRouterLocked(); rp != nil {
+		if _, exists := live[routerName]; !exists {
+			list = append(list, target{
+				name:       routerName,
+				kind:       rp.Kind,
+				paneID:     rp.PaneID,
+				prevStatus: rp.Status,
+				everReady:  rp.EverReady,
+				isRouter:   true,
+			})
+		}
+	}
 	for _, w := range sp.st.Workers {
 		if w == nil || w.PaneID == "" || !isPluginKind(w.Kind) {
 			continue
@@ -165,6 +282,9 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 			cancel()
 			if err != nil {
 				if t.endedGone || isPaneGoneErr(err) {
+					if t.isRouter && isPaneGoneErr(err) {
+						sp.clearPluginRouterPane()
+					}
 					return
 				}
 				// Transient read timeout / transport hiccup: preserve last-known live
@@ -179,6 +299,9 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 				return
 			}
 			st, ready := acpBridgeScreenStatus(res.Text, t.everReady)
+			if t.isRouter {
+				sp.updatePluginRouterState(t.paneID, st, ready)
+			}
 			mu.Lock()
 			live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
 			mu.Unlock()
@@ -210,11 +333,17 @@ func (sp *Super) Report(name, text string) error {
 }
 
 func (sp *Super) pluginWorkerPane(target string) (string, bool) {
-	if sp == nil || target == "" || target == routerName {
+	if sp == nil || target == "" {
 		return "", false
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	if target == routerName {
+		if rp := sp.pluginRouterLocked(); rp != nil {
+			return rp.PaneID, true
+		}
+		return "", false
+	}
 	w := sp.st.Workers[target]
 	if w == nil || w.Ended || !isPluginKind(w.Kind) {
 		return "", false
@@ -231,6 +360,18 @@ func (sp *Super) activePluginWorkersByPane() map[string]*Worker {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	var out map[string]*Worker
+	if rp := sp.pluginRouterLocked(); rp != nil {
+		out = map[string]*Worker{
+			rp.PaneID: {
+				Name:   routerName,
+				Kind:   rp.Kind,
+				PaneID: rp.PaneID,
+				Status: rp.Status,
+				Task:   "Swag 总控",
+				Run:    &[2]string{sp.st.Settings.RouterModel, sp.st.Settings.RouterEffort},
+			},
+		}
+	}
 	for _, w := range sp.st.Workers {
 		if w == nil || w.Ended || w.PaneID == "" || !isPluginKind(w.Kind) {
 			continue

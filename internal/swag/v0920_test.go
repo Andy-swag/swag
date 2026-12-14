@@ -26,6 +26,18 @@ func TestAcpBridgeScreenStatusNeverRegressesToStarting(t *testing.T) {
 	if st, ready := acpBridgeScreenStatus("done output\n›\n", true); st != "idle" || !ready {
 		t.Fatalf("prompt screen: got (%q, %v), want (idle, true)", st, ready)
 	}
+	// Multi-turn bridge telemetry right after [swag-turn-done] is still idle.
+	if st, ready := acpBridgeScreenStatus("done\n[swag-turn-done]\n› plugin-acp: prompt done sid=abc stop=end_turn\n", true); st != "idle" || !ready {
+		t.Fatalf("prompt-done telemetry screen: got (%q, %v), want (idle, true)", st, ready)
+	}
+	// Previous turn's [swag-turn-done] still in the 25-line window while a new turn is running MUST be working.
+	activeTurn2 := "prev reply\n[swag-turn-done]\n› plugin-acp: prompt done sid=abc stop=end_turn\n[swag] 1 new event\n• Bash: grep -rn foo\n"
+	if st, ready := acpBridgeScreenStatus(activeTurn2, true); st != "working" || !ready {
+		t.Fatalf("active turn after old turn-done: got (%q, %v), want (working, true)", st, ready)
+	}
+	if st, ready := acpBridgeScreenStatus(activeTurn2, false); st != "working" || !ready {
+		t.Fatalf("active turn after old turn-done (everReady=false): got (%q, %v), want (working, true)", st, ready)
+	}
 }
 
 func TestIsHerdrNotRunning(t *testing.T) {
@@ -267,5 +279,27 @@ func TestSameAgentKindDistinguishesPlugins(t *testing.T) {
 	}
 	if sameAgentKind("plugin-a", "plugin-b") {
 		t.Fatal("distinct plugins must never share default model via empty kinds[] lookup")
+	}
+}
+
+func TestPluginRouterStateTracking(t *testing.T) {
+	sp := &Super{st: &State{Settings: Settings{RouterKind: "plugin-a", RouterModel: "model-pro"}}}
+	sp.setPluginRouterPaneLocked("w10:p1@compute", "plugin-a")
+	if pane, ok := sp.pluginWorkerPane(routerName); !ok || pane != "w10:p1@compute" {
+		t.Fatalf("expected plugin router pane w10:p1@compute, got %q ok=%v", pane, ok)
+	}
+	sp.updatePluginRouterState("w10:p1@compute", "idle", true)
+	active := sp.activePluginWorkersByPane()
+	pw := active["w10:p1@compute"]
+	if pw == nil || pw.Name != routerName || pw.Kind != "plugin-a" || pw.Status != "idle" {
+		t.Fatalf("unexpected active plugin router view: %+v", pw)
+	}
+	sp.clearPluginRouterPane()
+	if pane, ok := sp.pluginWorkerPane(routerName); ok || pane != "" {
+		t.Fatalf("expected cleared plugin router pane, got %q ok=%v", pane, ok)
+	}
+	sp.setPluginRouterPaneLocked("w11:p1@compute", "codex")
+	if pane, ok := sp.pluginWorkerPane(routerName); ok || pane != "" {
+		t.Fatalf("built-in codex router must not register as plugin router, got %q ok=%v", pane, ok)
 	}
 }

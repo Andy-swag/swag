@@ -49,7 +49,8 @@ type Super struct {
 	routerNudged    bool      // the watchdog interrupted this turn once already
 	routerUsage     ctxUsage
 	// The model and effort the running router was launched with (unknown after a hub restart).
-	routerRun   *[2]string
+	routerRun    *[2]string
+	routerPlugin *pluginRouterState
 	handover    *handover            // set while the router writes its memory before a fresh session
 	dream       *dreamRun            // set while Swag sleeps and a dream session tidies its memory
 	lastTrust   map[string]time.Time // pane → when its trust dialog was last answered
@@ -852,7 +853,11 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 				}
 			}
 		}
-		_, _, err := sp.s.startAgentWithProfile(lctx, targetMachine, kinds[kind], routerName, workDir, routerLabel, args, routerProfile)
+		resolvedKind := resolveFleetAgentKind(sp.s, kind)
+		if resolvedKind == "" {
+			resolvedKind = kinds[kind]
+		}
+		paneID, _, err := sp.s.startAgentWithProfile(lctx, targetMachine, resolvedKind, routerName, workDir, routerLabel, args, routerProfile)
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		var he *HerdrError
@@ -864,6 +869,7 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
 			return
 		}
+		sp.setPluginRouterPaneLocked(paneID, resolvedKind)
 		sp.routerFresh = true
 		where := ""
 		if targetMachine != "" {
@@ -876,6 +882,7 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 func (sp *Super) RestartRouter(ctx context.Context) error {
 	if live, ok := sp.liveAgents(ctx); ok {
 		if a, ok := live[routerName]; ok {
+			sp.s.stopPaneGracefully(ctx, a.Kind, a.Pane)
 			var p Pane
 			if err := sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": a.Pane}, &struct {
 				Pane *Pane `json:"pane"`
@@ -884,6 +891,7 @@ func (sp *Super) RestartRouter(ctx context.Context) error {
 			}
 		}
 	}
+	sp.clearPluginRouterPane()
 	sp.s.herdr.ForgetName(routerName)
 	resetRouterWorkingState()
 	sp.mu.Lock()
@@ -1376,9 +1384,9 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": a.Pane, "keys": []string{"esc"}}, nil)
+		sp.s.stopPaneGracefully(ctx, a.Kind, a.Pane)
 		time.Sleep(2 * time.Second)
-		if err := sp.s.herdr.Prompt(ctx, routerName, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Swag interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins)); err != nil {
+		if err := sp.promptWithStaleFallback(ctx, routerName, fmt.Sprintf("%s: nothing on your screen changed for %d min, so Swag interrupted it. Carry on with what you were doing; the events you had are still yours to handle. A command that hangs is a job for a worker: hand it over.", routerRetryMark, mins)); err != nil {
 			log.Printf("router nudge: %v", err)
 			return
 		}
@@ -1987,7 +1995,7 @@ func (sp *Super) retryRouter(wait time.Duration, msg string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := sp.s.herdr.Prompt(ctx, routerName, routerRetryMark+" on an error from your model's API ("+msg+"). It may have passed: carry on with what you were doing; the events you had are still yours to handle."); err != nil {
+	if err := sp.promptWithStaleFallback(ctx, routerName, routerRetryMark+" on an error from your model's API ("+msg+"). It may have passed: carry on with what you were doing; the events you had are still yours to handle."); err != nil {
 		log.Printf("router retry: %v", err)
 		return
 	}

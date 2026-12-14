@@ -150,7 +150,7 @@ func (s *Server) superState(ctx context.Context) superView {
 	v.Router.Model, v.Router.Effort = st.RouterModel, st.RouterEffort
 	if run := sp.routerRunLocked(); run != nil && v.Router.Alive {
 		v.Router.Model, v.Router.Effort = run[0], run[1]
-		v.Router.Pending = *run != [2]string{st.RouterModel, st.RouterEffort} || kinds[v.Router.Kind] != kinds[st.RouterKind]
+		v.Router.Pending = *run != [2]string{st.RouterModel, st.RouterEffort} || !sameAgentKind(v.Router.Kind, st.RouterKind)
 	}
 	if sp.dream != nil {
 		v.Router.Status = "dreaming"
@@ -892,7 +892,7 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 	defer sp.mu.Unlock()
 	if body.Settings != nil {
 		ns := *body.Settings
-		if _, ok := kinds[ns.RouterKind]; !ok {
+		if resolveFleetAgentKind(s, ns.RouterKind) == "" {
 			ns.RouterKind, ns.RouterModel, ns.RouterEffort = sp.st.Settings.RouterKind, sp.st.Settings.RouterModel, sp.st.Settings.RouterEffort
 		}
 		if resolveFleetAgentKind(s, ns.WorkerKind) == "" {
