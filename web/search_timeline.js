@@ -246,11 +246,19 @@
       }, 20);
     });
     let timer = 0;
-    input.addEventListener("input", () => {
+    input.addEventListener("input", (ev) => {
       clearTimeout(timer);
-      if (scope === "all" && input.value.trim()) return; // handled by core search
-      timer = setTimeout(refresh, 140);
-    });
+      if (scope !== "all") {
+        ev.stopImmediatePropagation();
+        const clearBtn = $("#super-search-clear");
+        if (clearBtn) clearBtn.hidden = !input.value.length;
+        timer = setTimeout(refresh, 140);
+        return;
+      }
+      if (!input.value.trim()) {
+        timer = setTimeout(refresh, 140);
+      }
+    }, true);
     $("#super-search-clear")?.addEventListener("click", () => {
       setTimeout(refresh, 20);
     });

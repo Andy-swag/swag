@@ -2529,7 +2529,7 @@ html[data-wp="1"] .md-code-wrap {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
 }
-.thumb img {
+.thumbs.grid .thumb img {
   aspect-ratio: 4 / 3;
   object-fit: cover;
 }

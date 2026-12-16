@@ -355,6 +355,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		defer cancel()
 		fail := func(err error) {
 			log.Printf("dream: %v", err)
+			sp.clearActiveDream()
 			suppress, giveUp := dreamRecordFailure(time.Now(), reason == "nightly")
 			if giveUp {
 				sp.setLastDream(time.Now())
