@@ -363,3 +363,107 @@ func TestResolveRoleLaunchTargetPluginGuards(t *testing.T) {
 		t.Fatalf("expected plugin-a on compute, got rk=%q tm=%q err=%v", rk, tm, err)
 	}
 }
+
+func TestIsLarkTokenInvalidErr(t *testing.T) {
+	for _, msg := range []string{
+		"code=99991663 tenant_access_token invalid",
+		"code 99991664 app access token",
+		"99991671",
+		"Invalid Access Token",
+		"token expired",
+	} {
+		if !isLarkTokenInvalidErr(os.ErrInvalid) && !isLarkTokenInvalidErr(errText(msg)) {
+			t.Fatalf("expected token invalid match for %q", msg)
+		}
+	}
+	if isLarkTokenInvalidErr(errText("card rejected by user")) {
+		t.Fatal("ordinary card error must not match token invalid")
+	}
+}
+
+type errText string
+
+func (e errText) Error() string { return string(e) }
+
+func TestDreamRecoveryAllowsSingleNightlyRetry(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "swag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sp := &Super{db: db, dir: dir, st: &State{}}
+	now := time.Date(2026, 12, 17, 4, 15, 0, 0, time.Local)
+
+	// 1st interruption inside 3h window: allows 1 automatic retry without advancing last_dream.
+	sp.saveActiveDream(now.Add(-10*time.Minute), "nightly")
+	if !sp.recoverActiveDream(context.Background(), now) {
+		t.Fatal("expected first nightly interruption to allow 1 automatic retry")
+	}
+	if !sp.lastDream().IsZero() {
+		t.Fatalf("last_dream must stay empty on first retry, got %v", sp.lastDream())
+	}
+
+	// 2nd interruption same day: advances last_dream watermark to prevent crash loop.
+	sp.saveActiveDream(now.Add(-5*time.Minute), "nightly")
+	if sp.recoverActiveDream(context.Background(), now) {
+		t.Fatal("expected second nightly interruption to stop retrying")
+	}
+	if sp.lastDream().IsZero() {
+		t.Fatal("expected last_dream watermark advanced after retry budget exhausted")
+	}
+}
+
+func TestCLILoginWallFatalDetection(t *testing.T) {
+	for _, line := range []string{
+		"Welcome to the Antigravity CLI. You are currently not signed in.",
+		"Please sign in to continue",
+		"Authentication required: please visit the url to login",
+		"No providers configured. Run opencode auth login",
+		"登录二维码已过期，请重新登录",
+	} {
+		if !isAgentFatalError(line) {
+			t.Fatalf("expected CLI login wall fatal detection for %q", line)
+		}
+	}
+}
+
+func TestPendingIgnoresExternalBridgedUserMessage(t *testing.T) {
+	now := time.Now()
+	sp := &Super{
+		st: &State{
+			Dismissed: map[string]bool{},
+			Entries: []*Entry{
+				{ID: "e1", Role: "swag", Thread: mainThread, Text: "要部署吗？", Options: []string{"部署", "暂缓"}, At: now.Add(-2 * time.Minute)},
+				{ID: "e2", Role: "user", Thread: mainThread, Text: "群里有人转发了一条无关消息", Ref: "feishu:group", Re: &Quote{Who: "飞书群", Text: "转发消息"}, At: now.Add(-1 * time.Minute)},
+			},
+		},
+	}
+	got := sp.pendingLocked(now)
+	if len(got) != 1 || got[0].ID != "e1" {
+		t.Fatalf("external bridged message must not dismiss pending card e1, got %+v", got)
+	}
+}
+
+func TestSearchPersonalTimelineRoleAndCursor(t *testing.T) {
+	now := time.Now()
+	sp := &Super{
+		st: &State{
+			Entries: []*Entry{
+				{ID: "e1", Role: "user", Thread: mainThread, Text: "第一条提问", At: now.Add(-5 * time.Minute)},
+				{ID: "e2", Role: "swag", Thread: mainThread, Text: "第一条回复", At: now.Add(-4 * time.Minute)},
+				{ID: "e3", Role: "user", Thread: mainThread, Text: "第二条提问", At: now.Add(-3 * time.Minute)},
+				{ID: "e4", Role: "swag", Thread: mainThread, Text: "第二条回复", At: now.Add(-2 * time.Minute)},
+				{ID: "e5", Role: "user", Thread: mainThread, Text: "第三条提问", At: now.Add(-1 * time.Minute)},
+			},
+		},
+	}
+	p1 := sp.SearchWithOptions(mainThread, "", "user", "", 2)
+	if len(p1.Results) != 2 || p1.Results[0].ID != "e5" || p1.Results[1].ID != "e3" || !p1.HasMore || p1.NextBefore != "e3" {
+		t.Fatalf("unexpected page 1 personal timeline: %+v", p1)
+	}
+	p2 := sp.SearchWithOptions(mainThread, "", "user", p1.NextBefore, 2)
+	if len(p2.Results) != 1 || p2.Results[0].ID != "e1" || p2.HasMore {
+		t.Fatalf("unexpected page 2 personal timeline: %+v", p2)
+	}
+}

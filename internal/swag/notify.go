@@ -215,9 +215,10 @@ func (sp *Super) List() string {
 	}
 	sort.Strings(names)
 	any := false
+	now := time.Now()
 	for _, n := range names {
 		w := sp.st.Workers[n]
-		if w.Ended && time.Since(w.CreatedAt) > 24*time.Hour {
+		if w.Ended && now.Sub(w.CreatedAt) > 24*time.Hour {
 			continue
 		}
 		any = true

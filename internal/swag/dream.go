@@ -2,6 +2,7 @@ package swag
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -66,9 +67,25 @@ func dreamRecordFailure(now time.Time, nightly bool) (suppressAlert, giveUpTonig
 // up in a fresh session.
 
 const (
-	dreamName  = "swag-dream"
-	dreamLabel = "swag · dream"
+	dreamName                      = "swag-dream"
+	dreamLabel                     = "swag · dream"
+	activeDreamKVKey               = "active_dream"
+	dreamRecoveryRetryKVKey        = "dream_recovery_retry"
+	dreamNightlyWindow             = 3 * time.Hour
+	dreamNightlyMaxRecoveryRetries = 1
 )
+
+type activeDreamMarker struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason,omitempty"`
+}
+
+type dreamRecoveryRetry struct {
+	Day   string `json:"day"`
+	Count int    `json:"count"`
+}
+
+var dreamRecoveredOnce sync.Once
 
 type dreamRun struct {
 	at        time.Time
@@ -128,7 +145,99 @@ func (sp *Super) lastDream() time.Time {
 }
 
 func (sp *Super) setLastDream(t time.Time) {
+	if sp.db == nil {
+		return
+	}
 	sp.db.Exec(`INSERT INTO kv(k,v) VALUES('last_dream',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, t.Format(time.RFC3339))
+}
+
+func (sp *Super) saveActiveDream(at time.Time, reason string) {
+	if sp.db == nil {
+		return
+	}
+	if b, err := json.Marshal(activeDreamMarker{At: at, Reason: reason}); err == nil {
+		sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, activeDreamKVKey, string(b))
+	}
+}
+
+func (sp *Super) loadActiveDream() (activeDreamMarker, bool) {
+	if sp.db == nil {
+		return activeDreamMarker{}, false
+	}
+	var raw string
+	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, activeDreamKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+		return activeDreamMarker{}, false
+	}
+	var m activeDreamMarker
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return activeDreamMarker{}, false
+	}
+	return m, true
+}
+
+func (sp *Super) clearActiveDream() {
+	if sp.db != nil {
+		sp.db.Exec(`DELETE FROM kv WHERE k=?`, activeDreamKVKey)
+	}
+}
+
+func (sp *Super) loadDreamRecoveryRetries(day string) int {
+	if sp.db == nil || day == "" {
+		return 0
+	}
+	var raw string
+	if sp.db.QueryRow(`SELECT v FROM kv WHERE k=?`, dreamRecoveryRetryKVKey).Scan(&raw) != nil || strings.TrimSpace(raw) == "" {
+		return 0
+	}
+	var rec dreamRecoveryRetry
+	if json.Unmarshal([]byte(raw), &rec) != nil || rec.Day != day || rec.Count < 0 {
+		return 0
+	}
+	return rec.Count
+}
+
+func (sp *Super) saveDreamRecoveryRetries(day string, count int) {
+	if sp.db == nil || day == "" {
+		return
+	}
+	if b, err := json.Marshal(dreamRecoveryRetry{Day: day, Count: count}); err == nil {
+		sp.db.Exec(`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, dreamRecoveryRetryKVKey, string(b))
+	}
+}
+
+func (sp *Super) clearDreamRecoveryRetries() {
+	if sp.db != nil {
+		sp.db.Exec(`DELETE FROM kv WHERE k=?`, dreamRecoveryRetryKVKey)
+	}
+}
+
+// recoverActiveDream cleans up any orphan dream marker left by a mid-dream hub
+// restart. Within the 3-hour nightly window it allows at most one persisted
+// automatic retry for the day before advancing last_dream to stop crash loops.
+func (sp *Super) recoverActiveDream(ctx context.Context, now time.Time) bool {
+	marker, ok := sp.loadActiveDream()
+	if !ok {
+		return false
+	}
+	sp.clearActiveDream()
+	if sp.s != nil && sp.s.herdr != nil {
+		sp.closeWorkspaces(ctx, dreamLabel)
+	}
+	retrying := false
+	if marker.Reason == "nightly" {
+		day := now.Format("2006-01-02")
+		if !marker.At.IsZero() && now.Sub(marker.At) <= dreamNightlyWindow && sp.loadDreamRecoveryRetries(day) < dreamNightlyMaxRecoveryRetries {
+			sp.saveDreamRecoveryRetries(day, sp.loadDreamRecoveryRetries(day)+1)
+			retrying = true
+		} else {
+			wm := now
+			if !marker.At.IsZero() && now.Sub(marker.At) > dreamNightlyWindow {
+				wm = marker.At
+			}
+			sp.setLastDream(wm)
+		}
+	}
+	return retrying
 }
 
 // dreamAtLocked parses the nightly time ("04:00" by default; "off" disables).
@@ -177,6 +286,11 @@ func (sp *Super) somethingHappenedLocked(t time.Time) bool {
 
 // checkDream runs every tick: drives a dream in progress, or starts the nightly one.
 func (sp *Super) checkDream(ctx context.Context, live map[string]liveAgent, queued bool) {
+	dreamRecoveredOnce.Do(func() {
+		if sp.recoverActiveDream(ctx, time.Now()) {
+			log.Printf("dream: recovered interrupted nightly run, allowing 1 automatic retry")
+		}
+	})
 	sp.mu.Lock()
 	d := sp.dream
 	sp.mu.Unlock()
@@ -216,6 +330,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		return errors.New("Swag 正在整理记忆")
 	}
 	sp.dream = &dreamRun{at: time.Now(), reason: reason}
+	sp.saveActiveDream(sp.dream.at, reason)
 	st := sp.st.Settings
 	kind := strings.TrimSpace(st.DreamKind)
 	if kind == "" {
@@ -527,6 +642,10 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	}
 	sp.mu.Lock()
 	sp.dream = nil
+	sp.clearActiveDream()
+	if ok {
+		sp.clearDreamRecoveryRetries()
+	}
 	sp.routerLaunchAt = time.Time{}
 	if ok && len(sp.st.Settings.DreamPinned) > 0 {
 		sp.st.Settings.DreamPinned = nil

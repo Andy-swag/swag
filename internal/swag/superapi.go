@@ -814,13 +814,15 @@ func (s *Server) superEarlier(w http.ResponseWriter, r *http.Request) {
 func (s *Server) superSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	thread := r.URL.Query().Get("thread")
+	role := r.URL.Query().Get("role")
+	before := r.URL.Query().Get("before")
 	limit := defaultSearchLimit
 	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			limit = n
 		}
 	}
-	writeJSON(w, 200, s.sup.Search(thread, q, limit))
+	writeJSON(w, 200, s.sup.SearchWithOptions(thread, q, role, before, limit))
 }
 
 // superLark says whom lark-cli (on Hub or configured LarkMachine) would write to.

@@ -29,6 +29,7 @@ var (
 	workerRefusalRe = regexp.MustCompile(`(?i)(无法将.*系统事件视为.*授权|不能将.*系统事件视为.*授权|不会据此访问.*平台|向外部进程发送|不会对.*内部环境开展|不会.*(定向探查|探测|扫描).*内部|暴露服务拓扑|安全控制弱点|prompt injection|untrusted system event|cannot treat.*system event.*authorization|refuse to (execute|run|access)|cannot (probe|scan|inspect).*internal)`)
 	bannerOnlyRe    = regexp.MustCompile(`(?i)(OpenAI Codex|Ask Codex to do anything|YOLO mode|Claude Code|swag\s+_bridge|\bready\b|acp[- ]?bridge)`)
 	agentFatalErrRe = regexp.MustCompile(`(?i)(api error|please run /login|invalid api key|quota exceeded|daily limit|rate.?limit(ed)?\b|overloaded|unauthori[sz]ed|credit balance|unexpected status \d{3})`)
+	cliLoginWallRe  = regexp.MustCompile(`(?i)(you are (?:currently )?not (?:signed|logged) in|please (?:sign|log)\s*in to (?:view|continue|use)|authentication required\b.*(?:visit the url|login)|login (?:reached its time limit|timed?\s*out|expired)\b|(?:your )?(?:login|session|oauth token) (?:has )?(?:expired|timed?\s*out)|no providers? (?:is )?configured\b|select (?:a )?(?:login|auth(?:entication)?) method|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|二维码已?过期)|请(?:重新|先|扫码)登录|未登录[，,。.：:\s]+请)`)
 	regionBlockedRe   = regexp.MustCompile(`(?i)(not currently available in your location|eligibility check failed|unsupported_country_region_territory)`)
 	verificationReqRe = regexp.MustCompile(`(?i)(verification required|verify your account|complete verification|account verification required)`)
 	agentWarnRe          = regexp.MustCompile(`(?i)(⚠\s*\d+\s*warnings?|f2 to view|⚠\s*warning\b|update available|deprecated|model.?fallback|falling back to|migrations?\b)`)
@@ -48,7 +49,7 @@ func isAgentFatalError(line string) bool {
 	if s == "" || hubRestartInterruptRe.MatchString(s) || shellInitNoiseRe.MatchString(s) {
 		return false
 	}
-	if agentFatalErrRe.MatchString(s) {
+	if agentFatalErrRe.MatchString(s) || cliLoginWallRe.MatchString(s) {
 		return true
 	}
 	if agentWarnRe.MatchString(s) {

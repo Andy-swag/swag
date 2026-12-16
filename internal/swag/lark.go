@@ -172,6 +172,19 @@ func extractLarkMessageID(out []byte) string {
 	return ""
 }
 
+func isLarkTokenInvalidErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "99991663") ||
+		strings.Contains(s, "99991664") ||
+		strings.Contains(s, "99991671") ||
+		strings.Contains(s, "invalid access token") ||
+		strings.Contains(s, "token expired") ||
+		strings.Contains(s, "tenant_access_token invalid")
+}
+
 // larkSend writes to the logged-in user, as the bot (a message from yourself
 // would not ring): a card, or plain text if the card is turned down.
 func larkSend(ns []notice, link string) error {
@@ -193,6 +206,12 @@ func larkSend(ns []notice, link string) error {
 	for _, batch := range splitLarkBatches(ns) {
 		cardJSON, cid := larkCardWithID(batch, jumpLink)
 		out, err := send("--msg-type", "interactive", "--content", cardJSON)
+		if err != nil && isLarkTokenInvalidErr(err) {
+			if nb, no, _, np := lark.get(true); np == "" {
+				bin, openID = nb, no
+				out, err = send("--msg-type", "interactive", "--content", cardJSON)
+			}
+		}
 		if err == nil {
 			if msgID := extractLarkMessageID(out); cid != "" && msgID != "" {
 				attachLarkCardMessageID(cid, msgID)

@@ -5077,16 +5077,18 @@
     }
   }
   document.addEventListener("click", (e) => {
-    const t = e.target.closest(".thumb[data-img]");
+    const t = e.target?.closest?.(".thumb[data-img]");
     if (t) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       const { items, index } = collectGallery(t, { path: t.dataset.img, alt: t.dataset.imgAlt || "" });
       openLightbox(items, index);
       return;
     }
-    const mb = e.target.closest(".md-img-btn[data-img-url]");
+    const mb = e.target?.closest?.(".md-img-btn[data-img-url]");
     if (mb) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       const { items, index } = collectGallery(mb, { url: mb.dataset.imgUrl, alt: mb.dataset.imgAlt || "" });
       openLightbox(items, index);
       return;
@@ -5137,8 +5139,7 @@
         openLightbox(items, index);
       }
     }
-  });
-  // Wide screens: a panel to the right of the conversation, which stays
+  }, true);
   // usable; its width is dragged and remembered. Narrow ones: full screen.
   const pane = $("#file-view");
   const setFileW = (w) => document.documentElement.style.setProperty("--file-w", Math.round(w) + "px");

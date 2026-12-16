@@ -163,6 +163,13 @@ func matchTermsSnippet(text string, terms [][]rune) (string, bool) {
 // Search queries full conversation history across in-memory and SQLite entries
 // for case-insensitive multi-term AND matches on user/swag messages.
 func (sp *Super) Search(thread, query string, limit int) SearchResult {
+	return sp.SearchWithOptions(thread, query, "", "", limit)
+}
+
+// SearchWithOptions extends Search with optional role filtering ("user"/"swag")
+// and cursor pagination ("before" entry ID). An empty query with role="user"
+// returns a newest-first personal timeline of user messages.
+func (sp *Super) SearchWithOptions(thread, query, role, before string, limit int) SearchResult {
 	if thread = strings.TrimSpace(thread); thread == "" {
 		thread = mainThread
 	}
@@ -171,23 +178,32 @@ func (sp *Super) Search(thread, query string, limit int) SearchResult {
 	} else if limit > maxSearchLimit {
 		limit = maxSearchLimit
 	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != "user" && role != "swag" {
+		role = ""
+	}
+	before = strings.TrimSpace(before)
+	beforeNum := idNum(before)
 	q := strings.TrimSpace(query)
-	if q == "" {
-		return SearchResult{Query: "", Results: []SearchHit{}}
+	if q == "" && role != "user" {
+		return SearchResult{Query: "", Role: role, Results: []SearchHit{}}
 	}
-	fields := strings.Fields(q)
-	terms := make([][]rune, 0, len(fields))
-	seenTerms := map[string]bool{}
-	for _, f := range fields {
-		lr := toLowerRunes(f)
-		key := string(lr)
-		if key != "" && !seenTerms[key] {
-			seenTerms[key] = true
-			terms = append(terms, lr)
+	var terms [][]rune
+	if q != "" {
+		fields := strings.Fields(q)
+		terms = make([][]rune, 0, len(fields))
+		seenTerms := map[string]bool{}
+		for _, f := range fields {
+			lr := toLowerRunes(f)
+			key := string(lr)
+			if key != "" && !seenTerms[key] {
+				seenTerms[key] = true
+				terms = append(terms, lr)
+			}
 		}
-	}
-	if len(terms) == 0 {
-		return SearchResult{Query: "", Results: []SearchHit{}}
+		if len(terms) == 0 && role != "user" {
+			return SearchResult{Query: "", Role: role, Results: []SearchHit{}}
+		}
 	}
 
 	if sp.db != nil {
@@ -205,25 +221,28 @@ func (sp *Super) Search(thread, query string, limit int) SearchResult {
 
 	seenID := make(map[string]bool, len(mem))
 	var candidates []*Entry
-	for i := len(mem) - 1; i >= 0; i-- {
-		e := mem[i]
+	addCand := func(e *Entry) {
 		if e == nil || e.ID == "" || seenID[e.ID] {
-			continue
+			return
 		}
 		seenID[e.ID] = true
-		if searchableEntry(e, thread) {
-			candidates = append(candidates, e)
+		if !searchableEntry(e, thread) {
+			return
 		}
+		if role != "" && e.Role != role {
+			return
+		}
+		if before != "" && beforeNum > 0 && idNum(e.ID) >= beforeNum {
+			return
+		}
+		candidates = append(candidates, e)
+	}
+	for i := len(mem) - 1; i >= 0; i-- {
+		addCand(mem[i])
 	}
 	if sp.db != nil {
 		for _, e := range threadEntries(sp.db, thread) {
-			if e == nil || e.ID == "" || seenID[e.ID] {
-				continue
-			}
-			seenID[e.ID] = true
-			if searchableEntry(e, thread) {
-				candidates = append(candidates, e)
-			}
+			addCand(e)
 		}
 	}
 
@@ -234,6 +253,14 @@ func (sp *Super) Search(thread, query string, limit int) SearchResult {
 	var hits []hitPair
 	for _, e := range candidates {
 		clean := cleanSearchText(e, false)
+		if len(terms) == 0 {
+			rs := []rune(clean)
+			if len(rs) > searchSnippetRunes {
+				clean = strings.TrimRight(string(rs[:searchSnippetRunes]), " ") + "…"
+			}
+			hits = append(hits, hitPair{e: e, snippet: clean})
+			continue
+		}
 		snip, ok := matchTermsSnippet(clean, terms)
 		if !ok {
 			full := cleanSearchText(e, true)
@@ -266,10 +293,16 @@ func (sp *Super) Search(thread, query string, limit int) SearchResult {
 			Snippet: h.snippet,
 		}
 	}
+	nextBefore := ""
+	if hasMore && len(res) > 0 {
+		nextBefore = res[len(res)-1].ID
+	}
 	return SearchResult{
-		Query:   q,
-		Results: res,
-		Total:   total,
-		HasMore: hasMore,
+		Query:      q,
+		Role:       role,
+		Results:    res,
+		Total:      total,
+		HasMore:    hasMore,
+		NextBefore: nextBefore,
 	}
 }

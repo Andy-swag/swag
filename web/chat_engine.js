@@ -103,7 +103,62 @@
       container.lastElementChild.remove();
       changed = true;
     }
+    if (changed) mountDecisionThreadlets(container);
     return changed;
+  }
+
+  function mountDecisionThreadlets(container) {
+    if (!container || container.id !== "super-log") return;
+    const msgs = Array.from(container.querySelectorAll(".msg[data-id]"));
+    if (msgs.length < 2) return;
+    const replyByQuote = new Map();
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (!m.classList.contains("user")) continue;
+      const q = m.querySelector(".re[data-jump]");
+      const targetId = q?.dataset?.jump || "";
+      if (!targetId) continue;
+      for (let j = i + 1; j < msgs.length; j++) {
+        const nxt = msgs[j];
+        if (nxt.classList.contains("swag")) {
+          const textEl = nxt.querySelector(".text");
+          const sum = String(textEl?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 88);
+          if (sum) replyByQuote.set(targetId, { id: nxt.dataset.id, sum });
+          break;
+        }
+        if (nxt.classList.contains("user")) break;
+      }
+    }
+    for (const m of msgs) {
+      const existing = m.querySelector(".reply-threadlet");
+      if (!m.classList.contains("swag") || !m.querySelector(".opts")) {
+        if (existing) existing.remove();
+        continue;
+      }
+      const match = replyByQuote.get(m.dataset.id);
+      if (!match || match.id === m.dataset.id) {
+        if (existing) existing.remove();
+        continue;
+      }
+      if (existing && existing.dataset.jump === match.id) continue;
+      if (existing) existing.remove();
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "reply-threadlet";
+      btn.dataset.jump = match.id;
+      btn.title = "跳转到后续回复";
+      btn.textContent = "↳ " + match.sum + (match.sum.length >= 88 ? "…" : "");
+      btn.addEventListener("click", () => {
+        const target = container.querySelector(`.msg[data-id="${CSS.escape(match.id)}"]`);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.classList.remove("flash");
+          void target.offsetWidth;
+          target.classList.add("flash");
+        }
+      });
+      m.appendChild(btn);
+    }
   }
 
   // ───────────────────────────── Cross-device read cursor & unread divider
@@ -139,14 +194,14 @@
     if (cursor && idNum(cursor) > idNum(readState.serverCursor)) {
       readState.serverCursor = cursor;
     }
-    if (!readState.dividerAfter && readState.serverCursor && countUnreadAfter(entries, readState.serverCursor) > 0) {
+    if (!readState.dividerAfter && readState.serverCursor && countUnreadAfter(entries, readState.serverCursor) >= 2) {
       readState.dividerAfter = readState.serverCursor;
     }
   }
 
   function unreadDividerAfter(entries) {
     if (!readState.dividerAfter) return "";
-    return countUnreadAfter(entries, readState.dividerAfter) > 0 ? readState.dividerAfter : "";
+    return countUnreadAfter(entries, readState.dividerAfter) >= 2 ? readState.dividerAfter : "";
   }
 
   function markReadAtBottom(entries, api, immediate = false) {

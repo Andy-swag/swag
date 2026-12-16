@@ -1676,10 +1676,13 @@ func (sp *Super) pendingLocked(now time.Time) []PendingItem {
 			switch next.Role {
 			case "user":
 				reID := ""
+				extQuote := false
 				if next.Re != nil {
 					reID = next.Re.Entry
+					extQuote = reID == "" && (strings.TrimSpace(next.Re.Text) != "" || strings.TrimSpace(next.Re.Who) != "")
 				}
-				if reID == e.ID || (reID == "" && !otherDeck) {
+				external := extQuote || strings.TrimSpace(next.Ref) != ""
+				if reID == e.ID || (reID == "" && !otherDeck && !external) {
 					resolved = true
 				}
 			case "swag":
