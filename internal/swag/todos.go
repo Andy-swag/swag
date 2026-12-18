@@ -322,11 +322,29 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func appendTodoNote(detail, label, note string, now time.Time) string {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return detail
+	}
+	detail = strings.TrimSpace(detail)
+	if strings.Contains(detail, note) {
+		return detail
+	}
+	entry := label + "（" + now.Format("01-02 15:04") + "）：" + note
+	if detail == "" {
+		return entry
+	}
+	return detail + "\n" + entry
+}
+
 func (s *Server) superTodoUpsert(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID       string `json:"id"`
 		Title    string `json:"title"`
 		Detail   string `json:"detail"`
+		Append   string `json:"append"`
+		Note     string `json:"note"`
 		Source   string `json:"source"`
 		Status   string `json:"status"`
 		Priority string `json:"priority"`
@@ -336,12 +354,14 @@ func (s *Server) superTodoUpsert(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	id := strings.TrimSpace(body.ID)
 	title := strings.TrimSpace(body.Title)
-	if title == "" {
+	if id == "" && title == "" {
 		writeJSON(w, 400, map[string]any{"error": "待办标题不能为空"})
 		return
 	}
-	src := strings.TrimSpace(body.Source)
+	rawSrc := strings.TrimSpace(body.Source)
+	src := rawSrc
 	if src == "" {
 		src = "manual"
 	}
@@ -349,20 +369,35 @@ func (s *Server) superTodoUpsert(w http.ResponseWriter, r *http.Request) {
 	if wantStatus != "open" && wantStatus != "dispatched" && wantStatus != "done" {
 		wantStatus = "open"
 	}
+	noteText := strings.TrimSpace(body.Append)
+	if noteText == "" {
+		noteText = strings.TrimSpace(body.Note)
+	}
 	now := time.Now()
 	list := loadTodos()
 	for i := range list {
-		if (body.ID != "" && list[i].ID == body.ID) || (body.ID == "" && list[i].Status != "done" && list[i].Source == src && list[i].Title == title) {
-			list[i].Title = title
+		if (id != "" && list[i].ID == id) || (id == "" && list[i].Status != "done" && list[i].Source == src && list[i].Title == title) {
+			if title != "" {
+				list[i].Title = title
+			}
 			if strings.TrimSpace(body.Detail) != "" {
 				list[i].Detail = strings.TrimSpace(body.Detail)
 			}
-			list[i].Source = src
+			if rawSrc != "" {
+				list[i].Source = rawSrc
+			}
 			if strings.TrimSpace(body.Status) != "" {
 				list[i].Status = wantStatus
 				if wantStatus == "dispatched" {
 					list[i].DispatchedAt = now
 				}
+			}
+			if noteText != "" {
+				label := "进展"
+				if list[i].Status == "done" {
+					label = "完结"
+				}
+				list[i].Detail = appendTodoNote(list[i].Detail, label, noteText, now)
 			}
 			if strings.TrimSpace(body.Priority) != "" {
 				list[i].Priority = strings.TrimSpace(body.Priority)
@@ -380,10 +415,18 @@ func (s *Server) superTodoUpsert(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if title == "" {
+		writeJSON(w, 404, map[string]any{"error": "未找到该待办"})
+		return
+	}
+	detail := strings.TrimSpace(body.Detail)
+	if noteText != "" {
+		detail = appendTodoNote(detail, "进展", noteText, now)
+	}
 	item := TodoItem{
 		ID:        todoRandID(),
 		Title:     title,
-		Detail:    strings.TrimSpace(body.Detail),
+		Detail:    detail,
 		Source:    src,
 		Status:    wantStatus,
 		Priority:  strings.TrimSpace(body.Priority),
@@ -517,15 +560,34 @@ func addDreamProposalTodos(journalDate, skills, fixes, scripts, wikis string) in
 func (s *Server) superTodoAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Status string `json:"status"`
-		Delete bool   `json:"delete"`
+		Status   string `json:"status"`
+		Delete   bool   `json:"delete"`
+		Title    string `json:"title"`
+		Detail   string `json:"detail"`
+		Append   string `json:"append"`
+		Note     string `json:"note"`
+		Priority string `json:"priority"`
+		Link     string `json:"link"`
+		Due      string `json:"due"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	title := strings.TrimSpace(body.Title)
+	detail := strings.TrimSpace(body.Detail)
+	noteText := strings.TrimSpace(body.Append)
+	if noteText == "" {
+		noteText = strings.TrimSpace(body.Note)
+	}
+	priority := strings.TrimSpace(body.Priority)
+	link := strings.TrimSpace(body.Link)
+	due := strings.TrimSpace(body.Due)
+	hasFieldPatch := title != "" || detail != "" || noteText != "" || priority != "" || link != "" || due != ""
+
 	list := loadTodos()
 	var next []TodoItem
 	found := false
+	var updated *TodoItem
 	for _, t := range list {
 		if t.ID != id {
 			next = append(next, t)
@@ -535,18 +597,44 @@ func (s *Server) superTodoAction(w http.ResponseWriter, r *http.Request) {
 		if body.Delete {
 			continue
 		}
+		now := time.Now()
+		if title != "" {
+			t.Title = title
+		}
+		if detail != "" {
+			t.Detail = detail
+		}
+		if priority != "" {
+			t.Priority = priority
+		}
+		if link != "" {
+			t.Link = link
+		}
+		if due != "" {
+			t.Due = due
+		}
 		if body.Status == "done" || body.Status == "open" || body.Status == "dispatched" {
 			t.Status = body.Status
-		} else if t.Status == "done" {
-			t.Status = "open"
-		} else {
-			t.Status = "done"
+		} else if !hasFieldPatch {
+			if t.Status == "done" {
+				t.Status = "open"
+			} else {
+				t.Status = "done"
+			}
 		}
-		now := time.Now()
+		if noteText != "" {
+			label := "进展"
+			if t.Status == "done" && body.Status == "done" {
+				label = "完结"
+			}
+			t.Detail = appendTodoNote(t.Detail, label, noteText, now)
+		}
 		if t.Status == "dispatched" {
 			t.DispatchedAt = now
 		}
 		t.UpdatedAt = now
+		cp := t
+		updated = &cp
 		next = append(next, t)
 	}
 	if !found {
@@ -558,7 +646,11 @@ func (s *Server) superTodoAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sup.broadcastSubs()
-	writeJSON(w, 200, map[string]any{"ok": true})
+	resp := map[string]any{"ok": true}
+	if updated != nil {
+		resp["todo"] = *updated
+	}
+	writeJSON(w, 200, resp)
 }
 
 func (s *Server) superInboxAck(w http.ResponseWriter, r *http.Request) {

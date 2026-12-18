@@ -14,4 +14,8 @@
 2. 今日/未来 24h 日程：`lark-cli calendar +agenda`
 3. 待处理审批：`lark-cli approval` 只读查询
 4. 重要未读 / @我线索：`lark-cli im` 只读检索
-5. 对照 `memory/tasks/` 去重，避免重复派活。
+5. 对照 `memory/tasks/`、`memory/notes/` 与 `swag todo ls --open --detail` 做上下文对账：
+   - **已过结束时间的纯会议 RSVP**：当班直接 `swag todo done ID --note "会议时间已过，自动过期"`（不必拖到次日）。
+   - **已有确凿完成证据的业务待办**（已在 `tasks/done/`、飞书回复或最新上下文证实交付）：直接 `swag todo done ID --note "<具体证据>"`，并在汇报中附关闭 ID。
+   - **有新进展但未完结的待办**（如草稿已出、已转交他人、等对方回复）：用 `swag todo update ID --append "<最新进展>"` 追加记录，保留原背景不覆盖。
+   - **仍需主人本人拍板或外发回复的待办**：绝不擅自关闭。

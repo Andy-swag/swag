@@ -236,37 +236,117 @@ func cliSay(args []string) error {
 	return err
 }
 
+var spawnValueFlags = map[string]bool{
+	"kind": true, "cwd": true, "thread": true, "name": true, "machine": true,
+	"group": true, "role": true, "auth-profile": true, "model": true,
+	"effort": true, "resume": true, "task": true,
+}
+
+func isWorkerSlugToken(s string) bool {
+	if s == "" || len(s) > 64 || strings.HasPrefix(s, "-") {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func parseSpawnArgs(args []string, in io.Reader, tty bool) (map[string]any, error) {
+	vals := map[string]string{"thread": mainThread}
+	seen := map[string]bool{}
+	var sub bool
+	var pos []string
+
+	i := 0
+	if len(args) >= 2 && isWorkerSlugToken(args[0]) && strings.HasPrefix(args[1], "-") {
+		vals["name"] = args[0]
+		seen["name"] = true
+		i = 1
+	}
+	for ; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if a == "-h" || a == "--help" {
+			return nil, flag.ErrHelp
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			trimmed := strings.TrimLeft(a, "-")
+			name, eqVal, hasEq := strings.Cut(trimmed, "=")
+			if name == "subscribe" {
+				seen["subscribe"] = true
+				if hasEq {
+					sub = eqVal == "true" || eqVal == "1"
+				} else {
+					sub = true
+				}
+				continue
+			}
+			if spawnValueFlags[name] {
+				seen[name] = true
+				if hasEq {
+					vals[name] = eqVal
+				} else if i+1 < len(args) {
+					i++
+					vals[name] = args[i]
+				} else {
+					return nil, fmt.Errorf("flag needs an argument: -%s", name)
+				}
+				continue
+			}
+			return nil, fmt.Errorf("flag provided but not defined: -%s", name)
+		}
+		pos = append(pos, a)
+	}
+
+	t := strings.TrimSpace(vals["task"])
+	if t == "" {
+		t = strings.TrimSpace(strings.Join(pos, " "))
+	} else if len(pos) > 0 && vals["name"] == "" && len(pos) == 1 && isWorkerSlugToken(pos[0]) {
+		vals["name"] = pos[0]
+	}
+	if t == "-" || (t == "" && !tty && in != nil) {
+		b, err := io.ReadAll(in)
+		if err != nil {
+			return nil, err
+		}
+		t = string(b)
+	}
+	if strings.TrimSpace(t) == "" {
+		return nil, fmt.Errorf("text is required")
+	}
+	body := map[string]any{
+		"kind": vals["kind"], "cwd": vals["cwd"], "name": vals["name"], "task": t,
+		"by": by(), "model": vals["model"], "effort": vals["effort"],
+		"resume": vals["resume"], "group": vals["group"], "role": vals["role"],
+		"auth_profile": vals["auth-profile"],
+	}
+	if seen["subscribe"] {
+		body["subscribe"] = sub
+	}
+	if seen["machine"] {
+		body["machine"] = vals["machine"]
+	}
+	if seen["thread"] {
+		body["thread"] = vals["thread"]
+	}
+	return body, nil
+}
+
 func cliSpawn(args []string) error {
-	fs := flag.NewFlagSet("spawn", flag.ExitOnError)
-	kind := fs.String("kind", "", "claude | codex | antigravity (default from settings)")
-	cwd := fs.String("cwd", "", "working directory (default from settings)")
-	thread := fs.String("thread", mainThread, "thread this work belongs to")
-	name := fs.String("name", "", "worker name (default kind-N)")
-	machine := fs.String("machine", "", "which computer (see `swag list`; default from settings)")
-	group := fs.String("group", "", "dispatch group (e.g. compute, local, hub)")
-	role := fs.String("role", "", "role profile (e.g. infra-worker, dev-worker, ops-auditor)")
-	authProfile := fs.String("auth-profile", "", "named auth profile from ~/.swag/profiles.json")
-	model := fs.String("model", "", "model to launch with (default from settings for the default kind)")
-	effort := fs.String("effort", "", "thinking effort: low | medium | high | xhigh | max ...")
-	sub := fs.Bool("subscribe", false, "route later events of --thread straight to this worker")
-	resume := fs.String("resume", "", "a stopped worker to carry on from: its computer, directory and conversation")
-	fs.Parse(args)
-	t, err := textArg(fs)
+	body, err := parseSpawnArgs(args, os.Stdin, isTerminal(os.Stdin))
+	if err == flag.ErrHelp {
+		fmt.Println("usage: swag spawn [--name N] [--machine M] [--group G] [--role R] [--kind K] [--model ID] [--effort E] [--cwd DIR] [--thread T] [--subscribe] [--resume W] [--auth-profile P] [--task \"...\"] \"task brief\"")
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"kind": *kind, "cwd": *cwd, "name": *name, "task": t, "by": by(), "model": *model, "effort": *effort, "resume": *resume, "group": *group, "role": *role, "auth_profile": *authProfile}
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "subscribe" {
-			body["subscribe"] = *sub
-		}
-		if f.Name == "machine" {
-			body["machine"] = *machine
-		}
-		if f.Name == "thread" {
-			body["thread"] = *thread
-		}
-	})
 	b, err := cliCall("POST", "/api/super/spawn", body)
 	if err == nil {
 		printResult(b)
@@ -427,12 +507,98 @@ func cliTimer(args []string) error {
 	return fmt.Errorf("unknown timer command %q", args[0])
 }
 
+func splitLeadingTodoID(args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return strings.TrimSpace(args[0]), args[1:]
+	}
+	return "", args
+}
+
+func parseTodoStatusArgs(cmd string, args []string) (string, map[string]any, error) {
+	id, rest := splitLeadingTodoID(args)
+	fs := flag.NewFlagSet("todo "+cmd, flag.ContinueOnError)
+	note := fs.String("note", "", "optional audit note appended to detail")
+	if err := fs.Parse(rest); err != nil {
+		return "", nil, err
+	}
+	if id == "" && fs.NArg() > 0 {
+		id = strings.TrimSpace(fs.Arg(0))
+	}
+	if id == "" {
+		return "", nil, fmt.Errorf("usage: swag todo %s ID [--note \"...\"]", cmd)
+	}
+	body := map[string]any{}
+	if cmd == "rm" || cmd == "del" {
+		body["delete"] = true
+	} else {
+		body["status"] = cmd
+	}
+	if s := strings.TrimSpace(*note); s != "" {
+		body["note"] = s
+	}
+	return id, body, nil
+}
+
+func parseTodoUpdateArgs(args []string) (string, map[string]any, error) {
+	id, rest := splitLeadingTodoID(args)
+	fs := flag.NewFlagSet("todo update", flag.ContinueOnError)
+	title := fs.String("title", "", "new title")
+	detail := fs.String("detail", "", "replace full detail")
+	appendText := fs.String("append", "", "append a timestamped progress note to detail")
+	note := fs.String("note", "", "alias for --append")
+	priority := fs.String("priority", "", "high | medium | low")
+	due := fs.String("due", "", "due date/time")
+	link := fs.String("link", "", "reference URL")
+	status := fs.String("status", "", "open | dispatched | done")
+	if err := fs.Parse(rest); err != nil {
+		return "", nil, err
+	}
+	if id == "" && fs.NArg() > 0 {
+		id = strings.TrimSpace(fs.Arg(0))
+	}
+	if id == "" {
+		return "", nil, fmt.Errorf("usage: swag todo update ID [--append \"...\"] [--title \"...\"] [--detail \"...\"] [--priority high|medium|low] [--due \"...\"] [--link URL] [--status open|dispatched|done]")
+	}
+	body := map[string]any{}
+	if s := strings.TrimSpace(*title); s != "" {
+		body["title"] = s
+	}
+	if s := strings.TrimSpace(*detail); s != "" {
+		body["detail"] = s
+	}
+	if s := strings.TrimSpace(*appendText); s != "" {
+		body["append"] = s
+	} else if s := strings.TrimSpace(*note); s != "" {
+		body["note"] = s
+	}
+	if s := strings.TrimSpace(*priority); s != "" {
+		body["priority"] = s
+	}
+	if s := strings.TrimSpace(*due); s != "" {
+		body["due"] = s
+	}
+	if s := strings.TrimSpace(*link); s != "" {
+		body["link"] = s
+	}
+	if s := strings.TrimSpace(*status); s != "" {
+		body["status"] = s
+	}
+	if len(body) == 0 {
+		return "", nil, fmt.Errorf("todo update requires at least one field (--append, --detail, --title, --priority, --due, --link, or --status)")
+	}
+	return id, body, nil
+}
+
 func cliTodo(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: swag todo add --title \"...\" [--source feishu|manual|agent] [--priority high|medium|low] [--due \"...\"] [--link URL] [--detail \"...\"] | ls | done ID | rm ID")
+		return fmt.Errorf("usage: swag todo add --title \"...\" [--source feishu|manual|agent] [--priority high|medium|low] [--due \"...\"] [--link URL] [--detail \"...\"] | ls [--open] [--detail] | update ID [--append \"...\"] | done ID [--note \"...\"] | rm ID")
 	}
 	switch args[0] {
 	case "ls", "list":
+		fs := flag.NewFlagSet("todo ls", flag.ExitOnError)
+		openOnly := fs.Bool("open", false, "show only open and dispatched items")
+		withDetail := fs.Bool("detail", false, "include due, priority, updated time, and detail")
+		fs.Parse(args[1:])
 		b, err := cliCall("GET", "/api/super/todos", nil)
 		if err != nil {
 			return err
@@ -441,18 +607,43 @@ func cliTodo(args []string) error {
 			Todos []TodoItem `json:"todos"`
 		}
 		json.Unmarshal(b, &r)
-		if len(r.Todos) == 0 {
-			fmt.Println("no todos")
-			return nil
-		}
+		shown := 0
 		for _, t := range r.Todos {
+			if *openOnly && t.Status == "done" {
+				continue
+			}
+			shown++
 			mark := "[ ]"
 			if t.Status == "done" {
 				mark = "[x]"
 			} else if t.Status == "dispatched" {
 				mark = "[~]"
 			}
-			fmt.Printf("%s %s (%s) %s\n", mark, t.ID, orStr(t.Source, "manual"), t.Title)
+			extra := ""
+			if *withDetail {
+				var meta []string
+				if t.Priority != "" {
+					meta = append(meta, "prio="+t.Priority)
+				}
+				if t.Due != "" {
+					meta = append(meta, "due="+t.Due)
+				}
+				if !t.UpdatedAt.IsZero() {
+					meta = append(meta, "upd="+t.UpdatedAt.Format("01-02 15:04"))
+				}
+				if len(meta) > 0 {
+					extra = " [" + strings.Join(meta, " ") + "]"
+				}
+			}
+			fmt.Printf("%s %s (%s) %s%s\n", mark, t.ID, orStr(t.Source, "manual"), t.Title, extra)
+			if *withDetail && strings.TrimSpace(t.Detail) != "" {
+				for _, ln := range strings.Split(strings.TrimSpace(t.Detail), "\n") {
+					fmt.Printf("    %s\n", ln)
+				}
+			}
+		}
+		if shown == 0 {
+			fmt.Println("no todos")
 		}
 		return nil
 	case "add":
@@ -478,17 +669,22 @@ func cliTodo(args []string) error {
 			printResult(b)
 		}
 		return err
+	case "update", "edit":
+		id, body, err := parseTodoUpdateArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		b, err := cliCall("POST", "/api/super/todos/"+id, body)
+		if err == nil {
+			printResult(b)
+		}
+		return err
 	case "done", "open", "dispatched", "rm", "del":
-		if len(args) < 2 {
-			return fmt.Errorf("usage: swag todo %s ID", args[0])
+		id, body, err := parseTodoStatusArgs(args[0], args[1:])
+		if err != nil {
+			return err
 		}
-		body := map[string]any{}
-		if args[0] == "rm" || args[0] == "del" {
-			body["delete"] = true
-		} else {
-			body["status"] = args[0]
-		}
-		b, err := cliCall("POST", "/api/super/todos/"+args[1], body)
+		b, err := cliCall("POST", "/api/super/todos/"+id, body)
 		if err == nil {
 			printResult(b)
 		}
@@ -628,8 +824,11 @@ tidies memory/. Its journal is in dreams/.
 - ` + "`{{BIN}} timer add \"every 2h|daily 09:00|weekdays 09:00|weekly mon,thu 09:00|in 30m|at 2026-11-18 09:00\" \"text\" [--to WORKER]`" + `
   schedules a future event (follow-ups, recurring checks); ` + "`timer ls`" + `, ` + "`timer rm ID`" + `.
 - ` + "`{{BIN}} todo add --title \"...\" [--source feishu|agent|manual] [--priority high|medium|low] [--due \"...\"] [--link URL] [--detail \"...\"]`" + `
-  records a structured item in the human's Todo center (` + "`todo ls`" + `, ` + "`todo done ID`" + `, ` + "`todo open ID`" + `, ` + "`todo rm ID`" + `).
-  When a message from the human includes ` + "`[todo:td-xxxx]`" + ` (dispatched from the Todo list), note that ID in ` + "`memory/tasks/<slug>.md`" + ` if you open a task, and run ` + "`{{BIN}} todo done td-xxxx`" + ` once the work is finished or confirmed no longer needed.
+  records a structured item in the human's Todo center (` + "`todo ls [--open] [--detail]`" + `, ` + "`todo update ID [--append \"...\"] [--priority P] [--due D]`" + `, ` + "`todo done ID [--note \"...\"]`" + `, ` + "`todo open ID`" + `, ` + "`todo rm ID`" + `).
+  - When a message includes ` + "`[todo:td-xxxx]`" + `, note that ID in ` + "`memory/tasks/<slug>.md`" + ` and run ` + "`{{BIN}} todo done td-xxxx --note \"<evidence>\"`" + ` once finished or confirmed no longer needed.
+  - **Keep open Todos synced with live context**: whenever a worker completes a deliverable, a task moves to ` + "`tasks/done/`" + `, or the human shares latest progress (including synced external-session summaries), check ` + "`{{BIN}} todo ls --open`" + `:
+    - Close an item with ` + "`{{BIN}} todo done ID --note \"<verified evidence>\"`" + ` only when concrete evidence proves the exact deliverable is finished (or a pure meeting-RSVP end time has passed), and list closed IDs in one line.
+    - Append progress via ` + "`{{BIN}} todo update ID --append \"<status>\"`" + ` when work advanced (e.g. draft ready, delegated, or waiting on another person) — NEVER silently close items still awaiting the human's reply, sign-off, or personal decision.
 - To read a worker's terminal: ` + "`herdr agent read WORKER --source recent-unwrapped --lines 80`" + `.
 
 ## Events

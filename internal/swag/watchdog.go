@@ -33,6 +33,7 @@ var (
 	regionBlockedRe   = regexp.MustCompile(`(?i)(not currently available in your location|eligibility check failed|unsupported_country_region_territory)`)
 	verificationReqRe = regexp.MustCompile(`(?i)(verification required|verify your account|complete verification|account verification required)`)
 	agentWarnRe          = regexp.MustCompile(`(?i)(⚠\s*\d+\s*warnings?|f2 to view|⚠\s*warning\b|update available|deprecated|model.?fallback|falling back to|migrations?\b)`)
+	benignErrorLiteralRe = regexp.MustCompile(`(?i)(\berrors?\s*[:=]\s*(none|null|nil|0|false|""|'')\b|\b0\s+errors?\b)`)
 	hubRestartInterruptRe = regexp.MustCompile(`(?i)(hub 连接断开|connection reset by peer|broken pipe|unexpected eof|keepalive timeout|context canceled|server closed|transport is closing)`)
 	shellInitNoiseRe      = regexp.MustCompile(`(?i)(bash: warning: setlocale|zsh: command not found|direnv: (loading|export|error)|nvm is not compatible|conda: command not found|pyenv: (command not found|warning)|compinit: insecure directories)`)
 	activeInterruptRe  = regexp.MustCompile(`(?i)(esc to interrupt|ctrl\+c to interrupt|press esc to cancel)`)
@@ -49,13 +50,38 @@ func isAgentFatalError(line string) bool {
 	if s == "" || hubRestartInterruptRe.MatchString(s) || shellInitNoiseRe.MatchString(s) {
 		return false
 	}
-	if agentFatalErrRe.MatchString(s) || cliLoginWallRe.MatchString(s) {
+	if agentFatalErrRe.MatchString(s) || cliLoginWallRe.MatchString(s) || regionBlockedRe.MatchString(s) || verificationReqRe.MatchString(s) {
 		return true
 	}
-	if agentWarnRe.MatchString(s) {
+	if agentWarnRe.MatchString(s) || benignErrorLiteralRe.MatchString(s) {
 		return false
 	}
 	return agentErrRe.MatchString(s)
+}
+
+func isPermanentAuthBlock(msg string) bool {
+	s := strings.TrimSpace(msg)
+	if s == "" {
+		return false
+	}
+	return isRegionBlockedError(s) || isVerificationRequiredError(s) || cliLoginWallRe.MatchString(s)
+}
+
+const permanentAuthAlertCooldown = 60 * time.Minute
+
+func (sp *Super) recordPermanentRouterAuthBlockLocked(msg string) bool {
+	if !isPermanentAuthBlock(msg) {
+		return false
+	}
+	sp.routerRetries = 0
+	text := "Swag 账号/地区校验被拦截（无需重试）：" + msg + "（请重新登录对应 CLI 或检查代理/在 自动化 → 设置 里切换 Router agent）"
+	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-20; i-- {
+		if e := sp.st.Entries[i]; e.Text == text && time.Since(e.At) < permanentAuthAlertCooldown {
+			return true
+		}
+	}
+	sp.addEntryLocked("event", mainThread, text, routerName, "error")
+	return true
 }
 
 var watchdogState = struct {

@@ -269,6 +269,84 @@ func TestTodoDispatchedLifecycleAndNoDoubleCount(t *testing.T) {
 	}
 }
 
+func TestTodoPartialUpdateAppendAndCloseNote(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("SWAG_HOME", tmp)
+
+	sp := &Super{dir: tmp, st: &State{}, subs: map[chan struct{}]bool{}}
+	s := &Server{sup: sp}
+
+	_ = saveTodos([]TodoItem{
+		{ID: "td-u1", Title: "测算 1/8 可交付 Token", Detail: "要做什么：测算并同步", Source: "feishu", Status: "open", Priority: "high"},
+	})
+
+	req := httptest.NewRequest("POST", "/api/super/todos/td-u1", bytes.NewReader([]byte(`{"append":"测算草稿已出，待审阅","due":"2026-12-19"}`)))
+	req.SetPathValue("id", "td-u1")
+	rec := httptest.NewRecorder()
+	s.superTodoAction(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("partial update failed: %d %s", rec.Code, rec.Body.String())
+	}
+	got := loadTodos()[0]
+	if got.Status != "open" || got.Source != "feishu" || got.Due != "2026-12-19" {
+		t.Fatalf("partial update clobbered fields: %+v", got)
+	}
+	if !strings.Contains(got.Detail, "要做什么：测算并同步") || !strings.Contains(got.Detail, "进展（") || !strings.Contains(got.Detail, "测算草稿已出，待审阅") {
+		t.Fatalf("expected appended progress note preserving detail, got %q", got.Detail)
+	}
+
+	// Re-appending identical note stays idempotent.
+	reqDup := httptest.NewRequest("POST", "/api/super/todos/td-u1", bytes.NewReader([]byte(`{"append":"测算草稿已出，待审阅"}`)))
+	reqDup.SetPathValue("id", "td-u1")
+	recDup := httptest.NewRecorder()
+	s.superTodoAction(recDup, reqDup)
+	if strings.Count(loadTodos()[0].Detail, "测算草稿已出，待审阅") != 1 {
+		t.Fatalf("expected idempotent append, got %q", loadTodos()[0].Detail)
+	}
+
+	// Closing with note records audit trail and transitions status to done.
+	reqDone := httptest.NewRequest("POST", "/api/super/todos/td-u1", bytes.NewReader([]byte(`{"status":"done","note":"已发群确认"}`)))
+	reqDone.SetPathValue("id", "td-u1")
+	recDone := httptest.NewRecorder()
+	s.superTodoAction(recDone, reqDone)
+	if recDone.Code != 200 {
+		t.Fatalf("close with note failed: %d %s", recDone.Code, recDone.Body.String())
+	}
+	closed := loadTodos()[0]
+	if closed.Status != "done" || !strings.Contains(closed.Detail, "完结（") || !strings.Contains(closed.Detail, "已发群确认") {
+		t.Fatalf("expected done with closing note, got %+v", closed)
+	}
+
+	// Empty action body preserves toggle behavior (done -> open).
+	reqToggle := httptest.NewRequest("POST", "/api/super/todos/td-u1", bytes.NewReader([]byte(`{}`)))
+	reqToggle.SetPathValue("id", "td-u1")
+	recToggle := httptest.NewRecorder()
+	s.superTodoAction(recToggle, reqToggle)
+	if loadTodos()[0].Status != "open" {
+		t.Fatalf("expected empty body toggle done->open, got %q", loadTodos()[0].Status)
+	}
+
+	// CLI flag order flexibility: ID before or after flags.
+	id1, body1, err := parseTodoStatusArgs("done", []string{"td-u1", "--note", "已上线"})
+	if err != nil || id1 != "td-u1" || body1["status"] != "done" || body1["note"] != "已上线" {
+		t.Fatalf("unexpected parseTodoStatusArgs(id first): id=%q body=%v err=%v", id1, body1, err)
+	}
+	id2, body2, err := parseTodoUpdateArgs([]string{"td-u1", "--append", "新进展", "--priority", "medium"})
+	if err != nil || id2 != "td-u1" || body2["append"] != "新进展" || body2["priority"] != "medium" {
+		t.Fatalf("unexpected parseTodoUpdateArgs: id=%q body=%v err=%v", id2, body2, err)
+	}
+
+	// Dream input formatter includes open/dispatched items and skips done items.
+	dreamText := formatActiveTodosForDream([]TodoItem{
+		{ID: "td-open", Title: "Open item", Source: "feishu", Status: "open", Priority: "high", Due: "2026-12-18", Detail: "line1\nline2"},
+		{ID: "td-disp", Title: "Dispatched item", Source: "agent", Status: "dispatched"},
+		{ID: "td-done", Title: "Done item", Source: "feishu", Status: "done"},
+	})
+	if !strings.Contains(dreamText, "td-open") || !strings.Contains(dreamText, "td-disp") || strings.Contains(dreamText, "td-done") {
+		t.Fatalf("unexpected formatActiveTodosForDream output:\n%s", dreamText)
+	}
+}
+
 func TestIdleWorkerReaperSafetyAndManualReap(t *testing.T) {
 	now := time.Now()
 	sp := &Super{
@@ -858,6 +936,10 @@ func TestIsAgentFatalErrorFiltersNonFatalWarnings(t *testing.T) {
 		"⚠ Update available: 0.42.0",
 		"⚠ deprecated flag ignored",
 		"⚠ model fallback applied",
+		"运行中，error=None），已更新 memory/tasks/demo.md",
+		"error=None",
+		"error=0",
+		"0 errors found",
 	}
 	for _, line := range nonFatal {
 		if isAgentFatalError(line) {
@@ -872,11 +954,104 @@ func TestIsAgentFatalErrorFiltersNonFatalWarnings(t *testing.T) {
 		"⚠ invalid api key",
 		"⚠ model overloaded",
 		"⚠ something broke badly",
+		"⚠ Eligibility Check ⎿ Eligibility check failed: Your current account is not eligible, not currently available in your location.",
 	}
 	for _, line := range fatal {
 		if !isAgentFatalError(line) {
 			t.Fatalf("expected fatal error to be detected: %q", line)
 		}
+	}
+}
+
+func TestPermanentAuthBlockFailFastAndCooldown(t *testing.T) {
+	sp := &Super{
+		subs: map[chan struct{}]bool{},
+		st:   &State{Threads: map[string]*Thread{}},
+	}
+	sp.routerRetries = 2
+
+	regionErr := "⚠ Eligibility Check ⎿ Eligibility check failed: Your current account is not eligible, because it is not currently available in your location."
+	sp.mu.Lock()
+	blocked1 := sp.recordPermanentRouterAuthBlockLocked(regionErr)
+	blocked2 := sp.recordPermanentRouterAuthBlockLocked(regionErr)
+	transient := sp.recordPermanentRouterAuthBlockLocked("API Error: 503 Service Unavailable")
+	sp.mu.Unlock()
+
+	if !blocked1 || !blocked2 {
+		t.Fatalf("expected permanent region block to fail fast")
+	}
+	if transient {
+		t.Fatalf("expected 503 to stay retryable, not permanent auth block")
+	}
+	if sp.routerRetries != 0 {
+		t.Fatalf("expected routerRetries reset to 0, got %d", sp.routerRetries)
+	}
+	if len(sp.st.Entries) != 1 || sp.st.Entries[0].Tone != "error" {
+		t.Fatalf("expected exactly 1 deduplicated error entry, got %d: %+v", len(sp.st.Entries), sp.st.Entries)
+	}
+	if !workerQuotaRe.MatchString(regionErr) || !workerHardAuthRe.MatchString(regionErr) {
+		t.Fatalf("expected worker error regexes to recognize region eligibility block")
+	}
+}
+
+func TestParseSpawnArgsFlexibleOrderAndTaskFlag(t *testing.T) {
+	cases := []struct {
+		name        string
+		args        []string
+		wantName    string
+		wantMachine string
+		wantRole    string
+		wantTask    string
+		wantSub     any
+	}{
+		{
+			name:        "standard flags first",
+			args:        []string{"--name", "job-1", "--machine", "node-a", "--role", "L3", "do the check"},
+			wantName:    "job-1",
+			wantMachine: "node-a",
+			wantRole:    "L3",
+			wantTask:    "do the check",
+		},
+		{
+			name:        "leading positional name with --task flag",
+			args:        []string{"diag-maptype", "--machine", "node-a", "--role", "L3-standard", "--task", "inspect logs"},
+			wantName:    "diag-maptype",
+			wantMachine: "node-a",
+			wantRole:    "L3-standard",
+			wantTask:    "inspect logs",
+		},
+		{
+			name:        "leading positional name with trailing brief",
+			args:        []string{"diag-maptype", "--machine=node-a", "--subscribe", "inspect logs"},
+			wantName:    "diag-maptype",
+			wantMachine: "node-a",
+			wantTask:    "inspect logs",
+			wantSub:     true,
+		},
+		{
+			name:        "brief before trailing flags",
+			args:        []string{"run script --role fake --task literal", "--name", "job-2", "--machine", "node-b"},
+			wantName:    "job-2",
+			wantMachine: "node-b",
+			wantTask:    "run script --role fake --task literal",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := parseSpawnArgs(tc.args, strings.NewReader(""), true)
+			if err != nil {
+				t.Fatalf("parseSpawnArgs(%v) err: %v", tc.args, err)
+			}
+			if body["name"] != tc.wantName || body["task"] != tc.wantTask || body["role"] != tc.wantRole {
+				t.Fatalf("unexpected body: %+v", body)
+			}
+			if tc.wantMachine != "" && body["machine"] != tc.wantMachine {
+				t.Fatalf("machine=%v, want %q", body["machine"], tc.wantMachine)
+			}
+			if tc.wantSub != nil && body["subscribe"] != tc.wantSub {
+				t.Fatalf("subscribe=%v, want %v", body["subscribe"], tc.wantSub)
+			}
+		})
 	}
 }
 

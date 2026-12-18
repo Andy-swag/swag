@@ -891,9 +891,42 @@ func (sp *Super) writeDreamInput() error {
 		b.WriteString("\n## External sessions opted into Dream\n")
 		b.WriteString(ext)
 	}
+	if activeTodos := formatActiveTodosForDream(loadTodos()); activeTodos != "" {
+		b.WriteString("\n## Active Todos (open / dispatched)\n\n")
+		b.WriteString(activeTodos)
+	}
 	dir := filepath.Join(sp.routerDir(), "dream")
 	os.MkdirAll(dir, 0o700)
 	return os.WriteFile(filepath.Join(dir, "input.md"), []byte(b.String()), 0o600)
+}
+
+func formatActiveTodosForDream(list []TodoItem) string {
+	var b strings.Builder
+	for _, t := range list {
+		if t.Status == "done" {
+			continue
+		}
+		var meta []string
+		meta = append(meta, orStr(t.Status, "open"))
+		if t.Source != "" {
+			meta = append(meta, t.Source)
+		}
+		if t.Priority != "" {
+			meta = append(meta, "prio="+t.Priority)
+		}
+		if t.Due != "" {
+			meta = append(meta, "due="+t.Due)
+		}
+		if !t.UpdatedAt.IsZero() {
+			meta = append(meta, "upd="+t.UpdatedAt.Format("2006-01-02 15:04"))
+		}
+		fmt.Fprintf(&b, "- `%s` [%s] %s", t.ID, strings.Join(meta, " | "), t.Title)
+		if d := oneLine(t.Detail); d != "" {
+			fmt.Fprintf(&b, " — %s", clip(d, 260))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -905,9 +938,14 @@ const dreamPrompt = `[swag] Dream. You are Swag's memory keeper and engineering 
 Run ` + "`{{BIN}} list`" + ` to see which agents and machines are actually alive right now.
 {{MIGRATE}}
 Tidy memory/ and maintain verified engineering knowledge. Every session reads the up-front files (instructions.md, notes/index.md, open tasks) before anything else, so each line there has to earn its place: keep them under ~{{BUDGET}} KB together, and smaller is better.
-1. Task progress & active stale/wrong-fact pruning:
+1. Task progress, Todo reconciliation & active stale/wrong-fact pruning:
    - Update active tasks in memory/tasks/ with verified latest progress, blockers, and next steps from the logs.
    - Move tasks that are finished, abandoned, or whose agents are gone to memory/tasks/done/ with a clear closing line on how they ended.
+   - Reconcile open/dispatched items in the "Active Todos" section of dream/input.md (or ` + "`{{BIN}} todo ls --open --detail`" + `) against today's logs, memory/tasks/done/, and memory/notes/:
+     a) Close pure meeting-RSVP items whose meeting end time has already passed via ` + "`{{BIN}} todo done ID --note \"会议时间已过，自动过期\"`" + `.
+     b) Close business items ONLY when concrete verified evidence in dream/input.md or tasks/done/ proves the exact deliverable is already complete via ` + "`{{BIN}} todo done ID --note \"<concise evidence>\"`" + `.
+     c) Append verified partial progress via ` + "`{{BIN}} todo update ID --append \"<progress>\"`" + ` without wiping existing detail.
+     d) NEVER guess or auto-close items still waiting on human sign-off, external replies, or ambiguous evidence; list stale open items (>7 days without update) under "- 待裁决陈旧待办" in the dream journal for the human to decide.
    - Actively audit dated facts across memory/notes/ (host roles, commands, file paths, endpoints, model mappings) by checking ` + "`{{BIN}} list`" + ` and the filesystem: fix what changed and delete what is obsolete or wrong so stale lies never accumulate.
 2. Rewrite instructions.md line by line. Each line is one rule or preference, at most about 80 Chinese characters: what to do, not why, not the incidents behind it, not the steps. Move procedures, examples, dates and history into the note the line points to ("见 notes/x.md"). A routine a timer already runs keeps its how-to in the timer and its note, not here. Merge duplicate rules.
 3. Cross-session patterns & pitfalls (memory/notes/pitfalls.md):
@@ -932,8 +970,9 @@ Tidy memory/ and maintain verified engineering knowledge. Every session reads th
 
 Then write a new file dreams/{{DATE}}.md. Its first line: one concise sentence in Chinese summarizing what you learned, cleaned, and updated; the human sees it. Next, any non-empty proposal lines ("可做成 skill：" / "可改进 skill：" / "可固化脚本/流水线：" / "可更新文档/Wiki："). Then, in under 40 lines:
 - 新增经验与避坑
-- 清理的过时/错误信息与任务归档
+- 清理的过时/错误信息、任务归档与待办对账（附关闭/更新 ID）
 - 工作区文档更新与临时文件清理（如有）
+- 待裁决陈旧待办（如有超过 7 天未更新的 open 项）
 - 观察到但暂未改动的模式
 
-Your work is the files alone (plus optional ` + "`{{BIN}} todo add --source agent`" + ` for script/pipeline proposals): when finished, stop. Swag reports your findings to the human.`
+Your work is the files alone plus Todo reconciliation (` + "`{{BIN}} todo done/update`" + ` with audit notes, and optional ` + "`{{BIN}} todo add --source agent`" + ` for script/pipeline proposals): when finished, stop. Swag reports your findings to the human.`

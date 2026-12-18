@@ -737,8 +737,8 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool) {
 // workerQuotaRe is an agent CLI saying it can't go on: a usage limit, the
 // login, the API. Narrower than agentErrRe: a worker's screen is full of its
 // work, and "error:" there is mostly the work's own.
-var workerQuotaRe = regexp.MustCompile(`(?i)(usage limit|limit reached|hit your( \w+)? limit|reached your( \w+)? limit|quota exceeded|exceeded your( current)? quota|resource.?exhausted|daily limit|rate.?limit(ed)?\b|credit balance|out of credits|please run /login|not logged in|invalid api key|api error|overloaded|unexpected status \d{3}|401 unauthorized|403 forbidden|try again (at|in) )`)
-var workerHardAuthRe = regexp.MustCompile(`(?i)(unexpected status (401|403|429|5\d\d)|401 unauthorized|403 forbidden|invalid api key|not logged in|please run /login)`)
+var workerQuotaRe = regexp.MustCompile(`(?i)(usage limit|limit reached|hit your( \w+)? limit|reached your( \w+)? limit|quota exceeded|exceeded your( current)? quota|resource.?exhausted|daily limit|rate.?limit(ed)?\b|credit balance|out of credits|please run /login|not logged in|invalid api key|api error|overloaded|unexpected status \d{3}|401 unauthorized|403 forbidden|eligibility check failed|not currently available in your location|verification required|try again (at|in) )`)
+var workerHardAuthRe = regexp.MustCompile(`(?i)(unexpected status (401|403|429|5\d\d)|401 unauthorized|403 forbidden|invalid api key|not logged in|please run /login|eligibility check failed|not currently available in your location|verification required)`)
 
 // workerAgentError reads the bottom of a worker's terminal after a turn:
 // what its agent printed when it gave up, or "". A line that is also in its
@@ -1870,7 +1870,7 @@ func (sp *Super) closeStaleRouterWorkspaces(ctx context.Context) {
 // agentErrRe matches what an agent CLI prints when it can't run (the API
 // refused, the login expired, the quota ran out), not Swag's own words about
 // a task: "the backup failed twice" and "its error output" are work, not errors.
-var agentErrRe = regexp.MustCompile(`(?i)(api error|please run /login|invalid api key|quota exceeded|daily limit|rate.?limit(ed)?\b|overloaded|unauthori[sz]ed|credit balance|unexpected status \d{3}|^[\W]*(⚠|■|error\b|error:))`)
+var agentErrRe = regexp.MustCompile(`(?i)(api error|please run /login|invalid api key|quota exceeded|daily limit|rate.?limit(ed)?\b|overloaded|unauthori[sz]ed|credit balance|unexpected status \d{3}|^[\s│┃┆┇┊┋⎿●○▪▫|>*•·\-–—\[\](]*(⚠|■|error\b|error:))`)
 
 // routerSettled runs once after the router finishes a turn that we prompted.
 // If it went quiet without a `swag reply` and its screen shows an error
@@ -1928,8 +1928,11 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 			msg = string(r[:240]) + "…"
 		}
 		sp.mu.Lock()
-		// Most of these pass (a region check, a busy API, a dropped
-		// connection): try again before calling it an error.
+		if sp.recordPermanentRouterAuthBlockLocked(msg) {
+			sp.mu.Unlock()
+			return
+		}
+		// Most of these pass (a busy API, a dropped connection): try again before calling it an error.
 		if n := sp.routerRetries; n < len(routerRetryWait) {
 			sp.routerRetries++
 			wait := routerRetryWait[n]

@@ -47,6 +47,9 @@ func TestAgentErrRe(t *testing.T) {
 		"○ Thought for 8.0s (The backup has failed twice, so I'm considering a different route)":        false,
 		"purchase-ingest-run is waiting for the logs of the f2-vs-f4 comparison and the failed backup.": false,
 		"purchase-ingest-run is pulling the comparison job's latest error output (python.stderr).":      false,
+		"运行中，error=None），已更新 memory/tasks/demo.md":                                                false,
+		"没有发现 error，所有任务均已正常结束":                                                                 false,
+		"任务巡检结果：error=0, failed=0":                                                                false,
 	} {
 		if got := agentErrRe.MatchString(l); got != want {
 			t.Errorf("%q: got %v, want %v", l, got, want)
