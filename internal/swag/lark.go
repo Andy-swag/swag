@@ -288,6 +288,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 			title, color = "还有 "+strconv.Itoa(remaining)+" 项待确认", "orange"
 		}
 	}
+	panelSeq := 0
 	var els []any
 	for i, n := range ns {
 		if i > 0 {
@@ -295,21 +296,47 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 		}
 		k := larkNoticeKey(n, i)
 		ans, done := answered[k]
-		t := normalizeLarkMarkdown(clip(n.text, 3600))
+		var bodyEls []any
 		if n.tone == "blocked" {
+			t := normalizeLarkMarkdown(clip(n.text, 3600))
 			if ref := reflowTerminalForCard(n.text, 1400); ref != "" {
 				t = ref
 			}
+			if t != "" {
+				bodyEls = []any{map[string]any{"tag": "markdown", "content": t}}
+			}
+		} else {
+			bodyEls = larkMarkdownElements(clip(n.text, 3600), &panelSeq)
+		}
+		var prefixLines []string
+		if len(ns) > 1 && ((n.tone != "" && n.tone != "swag") || n.needsYou()) {
+			prefixLines = append(prefixLines, "**"+n.label()+"**")
 		}
 		if n.re != nil {
-			t = "<font color='grey'>↩ " + larkEscape(n.re.line()) + "</font>\n" + t
+			prefixLines = append(prefixLines, "<font color='grey'>↩ "+larkEscape(n.re.line())+"</font>")
 		}
-		if len(ns) > 1 && ((n.tone != "" && n.tone != "swag") || n.needsYou()) {
-			t = "**" + n.label() + "**\n" + t
+		if len(prefixLines) > 0 {
+			prefix := strings.Join(prefixLines, "\n")
+			if len(bodyEls) > 0 {
+				if first, ok := bodyEls[0].(map[string]any); ok && first["tag"] == "markdown" {
+					if content, _ := first["content"].(string); content != "" && !larkStartsWithBlock(content) {
+						first["content"] = prefix + "\n" + content
+					} else {
+						els = append(els, map[string]any{"tag": "markdown", "content": prefix})
+					}
+				} else {
+					els = append(els, map[string]any{"tag": "markdown", "content": prefix})
+				}
+			} else {
+				els = append(els, map[string]any{"tag": "markdown", "content": prefix})
+			}
 		}
+		els = append(els, bodyEls...)
 		if done {
-			t += "\n\n✅ **已确认：「" + larkEscape(ans) + "」**\n<font color='grey'>Swag 已收到并继续推进</font>"
-			els = append(els, map[string]any{"tag": "markdown", "content": t})
+			els = append(els, map[string]any{
+				"tag":     "markdown",
+				"content": "✅ **已确认：「" + larkEscape(ans) + "」**\n<font color='grey'>Swag 已收到并继续推进</font>",
+			})
 			continue
 		}
 		if len(n.options) > 0 && len(n.optionURLs) != len(n.options) {
@@ -317,9 +344,11 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 			for _, o := range n.options {
 				qs = append(qs, "「"+larkEscape(o)+"」")
 			}
-			t += "\n<font color='grey'>可选：" + strings.Join(qs, " · ") + "</font>"
+			els = append(els, map[string]any{
+				"tag":     "markdown",
+				"content": "<font color='grey'>可选：" + strings.Join(qs, " · ") + "</font>",
+			})
 		}
-		els = append(els, map[string]any{"tag": "markdown", "content": t})
 		if len(n.options) > 0 && (larkCallbackActive.Load() || len(n.optionURLs) == len(n.options)) {
 			useCB := larkCallbackActive.Load()
 			for j, o := range n.options {
@@ -422,45 +451,14 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 	enc.SetEscapeHTML(false)
 	enc.Encode(map[string]any{
 		"schema": "2.0",
-		"config": map[string]any{"summary": map[string]string{"content": clip(sum, 60)}},
+		"config": map[string]any{
+			"update_multi": true,
+			"summary":      map[string]string{"content": clip(sum, 60)},
+		},
 		"header": header,
 		"body":   map[string]any{"elements": els},
 	})
 	return strings.TrimSuffix(buf.String(), "\n")
-}
-
-// normalizeLarkMarkdown ensures GFM tables are surrounded by blank lines so
-// Feishu Card JSON 2.0 markdown blocks render them reliably alongside prose.
-func normalizeLarkMarkdown(s string) string {
-	s = strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n")
-	if !strings.Contains(s, "|") {
-		return s
-	}
-	lines := strings.Split(s, "\n")
-	isSep := func(l string) bool {
-		t := strings.TrimSpace(l)
-		return strings.Contains(t, "|") && strings.Contains(t, "-") &&
-			strings.Trim(t, "|-: \t") == ""
-	}
-	out := make([]string, 0, len(lines)+4)
-	for i := 0; i < len(lines); i++ {
-		if strings.Contains(lines[i], "|") && i+1 < len(lines) && isSep(lines[i+1]) {
-			if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
-				out = append(out, "")
-			}
-			for i < len(lines) && strings.Contains(lines[i], "|") && strings.TrimSpace(lines[i]) != "" {
-				out = append(out, lines[i])
-				i++
-			}
-			if i < len(lines) && strings.TrimSpace(lines[i]) != "" {
-				out = append(out, "")
-			}
-			i--
-			continue
-		}
-		out = append(out, lines[i])
-	}
-	return strings.Join(out, "\n")
 }
 
 // larkEscape keeps quoted text from being read as card Markdown.
@@ -487,6 +485,8 @@ func cardSummary(ns []notice) string {
 		}
 	}
 	for _, l := range strings.Split(pick.text, "\n") {
+		l = detailsStripTagRe.ReplaceAllString(l, "")
+		l = summaryStripTagRe.ReplaceAllString(l, "")
 		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#>-*• "))
 		if l = strings.TrimSpace(mdMarks.Replace(l)); l != "" {
 			return l

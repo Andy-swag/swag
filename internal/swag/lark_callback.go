@@ -596,20 +596,27 @@ func (s *Server) updateLarkCardConfirmed(ctx context.Context, bin string, act la
 	if updated, ok := markLarkCardAnswered(act.CardID, act.Re, act.Text); ok {
 		cardRaw = json.RawMessage(updated)
 	} else {
-		body := ""
+		panelSeq := 0
+		var els []any
 		if strings.TrimSpace(act.Summary) != "" {
-			body = strings.TrimSpace(act.Summary) + "\n\n"
+			els = append(els, larkMarkdownElements(act.Summary, &panelSeq)...)
 		}
-		body += "✅ **已确认：「" + larkEscape(act.Text) + "」**\n<font color='grey'>Swag 已收到并继续推进</font>"
+		els = append(els, map[string]any{
+			"tag":     "markdown",
+			"content": "✅ **已确认：「" + larkEscape(act.Text) + "」**\n<font color='grey'>Swag 已收到并继续推进</font>",
+		})
 		b, _ := json.Marshal(map[string]any{
 			"schema": "2.0",
-			"config": map[string]any{"summary": map[string]string{"content": "已确认：" + clip(act.Text, 40)}},
+			"config": map[string]any{
+				"update_multi": true,
+				"summary":      map[string]string{"content": "已确认：" + clip(act.Text, 40)},
+			},
 			"header": map[string]any{
 				"title":    map[string]string{"tag": "plain_text", "content": "Swag · 已确认"},
 				"template": "green",
 			},
 			"body": map[string]any{
-				"elements": []any{map[string]any{"tag": "markdown", "content": body}},
+				"elements": els,
 			},
 		})
 		cardRaw = json.RawMessage(b)

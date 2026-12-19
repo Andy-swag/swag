@@ -103,7 +103,7 @@ func parseFeishuInteractiveCardText(raw string) string {
 					add(href)
 				}
 			}
-			for _, k := range []string{"text", "content", "elements", "body", "columns", "fields"} {
+			for _, k := range []string{"header", "title", "text", "content", "elements", "body", "columns", "fields"} {
 				if sub, ok := x[k]; ok {
 					switch sub.(type) {
 					case map[string]any, []any:
