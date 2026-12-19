@@ -843,9 +843,14 @@ tidies memory/. Its journal is in dreams/.
   one listed in notes/index.md; one-off details can go. What you learned about an
   agent's machine availability, failures/workarounds, or verified escalation thresholds
   goes into notes/agents.md; read it for compatibility, never to subjectively override the default model.
-- Once a worker's result is passed on and nothing more is coming for it (a one-off job,
-  a check, a trial run), ` + "`stop`" + ` it, so the list holds only work in flight. Keep it while
-  a next step waits on it: the human's answer, a fix to make, a follow-up.
+- Once a one-off worker's result is passed on and nothing more is coming for it, ` + "`stop`" + `
+  it so the list holds only active work. However, for recurring domain queries on the same
+  machine/codebase (e.g. a reusable warm worker such as ` + "`warm-<domain>`" + `), you MAY keep it
+  alive in ` + "`idle`" + ` and reuse it via ` + "`{{BIN}} send`" + ` to skip cold-start and re-reading docs/skills:
+  rotate it fresh after ~8–10 turns (or let the 60m idle reaper close it), and if it is busy
+  when another independent question arrives, spawn a parallel worker instead of serializing.
+  Keep any worker alive while a next step waits on it (human answer, fix, follow-up), or
+  use ` + "`{{BIN}} spawn --resume WORKER`" + ` to resume a stopped session on the same job.
 - When the human agrees a how-to should become a skill, spawn a worker to write it where
   they said (their own skills, or a project's repo), then cut the note down to a pointer.
 - A report starting "BLOCKED:" is a worker that can't go on: it says what it needs, what

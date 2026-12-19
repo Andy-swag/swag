@@ -204,6 +204,27 @@ func isPaneGoneErr(err error) bool {
 	return strings.Contains(msg, "pane not found") || strings.Contains(msg, "no such pane")
 }
 
+// extractACPSessionID extracts the latest [swag-session:<id>] marker emitted by
+// `swag _bridge` so external ACP workers persist w.Session for `spawn --resume`.
+func extractACPSessionID(screen string) string {
+	clean := stripANSI(screen)
+	const prefix = "[swag-session:"
+	idx := strings.LastIndex(clean, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := clean[idx+len(prefix):]
+	end := strings.IndexByte(rest, ']')
+	if end <= 0 || end > 128 {
+		return ""
+	}
+	sid := strings.TrimSpace(rest[:end])
+	if sid == "" || strings.ContainsAny(sid, " \t\r\n") {
+		return ""
+	}
+	return sid
+}
+
 // acpBridgeScreenStatus classifies a plugin bridge pane screen.
 // everReady must be true once the worker has passed startup so that normal
 // output scrolling past the 25-line window never regresses status to "starting".
@@ -294,13 +315,14 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		return live
 	}
 	type target struct {
-		name       string
-		kind       string
-		paneID     string
-		prevStatus string
-		everReady  bool
-		endedGone  bool
-		isRouter   bool
+		name        string
+		kind        string
+		paneID      string
+		prevStatus  string
+		prevSession string
+		everReady   bool
+		endedGone   bool
+		isRouter    bool
 	}
 	var list []target
 	now := time.Now()
@@ -333,12 +355,13 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 		}
 		everReady := (w.Status != "" && w.Status != "starting") || !w.ReportAt.IsZero()
 		list = append(list, target{
-			name:       w.Name,
-			kind:       w.Kind,
-			paneID:     w.PaneID,
-			prevStatus: w.Status,
-			everReady:  everReady,
-			endedGone:  endedGone,
+			name:        w.Name,
+			kind:        w.Kind,
+			paneID:      w.PaneID,
+			prevStatus:  w.Status,
+			prevSession: w.Session,
+			everReady:   everReady,
+			endedGone:   endedGone,
 		})
 	}
 	sp.mu.Unlock()
@@ -368,16 +391,20 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 					st = "working"
 				}
 				mu.Lock()
-				live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: t.everReady, Kind: t.kind}
+				live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: t.everReady, Kind: t.kind, Session: t.prevSession}
 				mu.Unlock()
 				return
 			}
 			st, ready := acpBridgeScreenStatus(res.Text, t.everReady)
+			sid := extractACPSessionID(res.Text)
+			if sid == "" {
+				sid = t.prevSession
+			}
 			if t.isRouter {
 				sp.updatePluginRouterState(t.paneID, st, ready)
 			}
 			mu.Lock()
-			live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind}
+			live[t.name] = liveAgent{Pane: t.paneID, Status: st, Ready: ready, Kind: t.kind, Session: sid}
 			mu.Unlock()
 		}(t)
 	}

@@ -1207,7 +1207,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 			bin = "swag"
 		}
 		// codex's resume is a subcommand: it goes first, the flags after it.
-		args := append(resumeArgs(kinds[kind], resume), wargs...)
+		args := append(resumeArgs(kind, resume), wargs...)
 		if kinds[kind] == "claude" {
 			// Reporting back is part of the job; don't make it a permission prompt.
 			args = append(args, "--allowedTools", strings.Join(deckAllow(bin), ","))

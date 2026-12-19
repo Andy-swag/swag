@@ -155,7 +155,7 @@ func runACPBridge(args []string) {
 		os.Exit(0)
 	}()
 
-	fmt.Printf("%s (%s) ready\n", spec.Label, chosenModel)
+	fmt.Printf("%s (%s) ready [swag-session:%s]\n", spec.Label, chosenModel, sess.SessionID)
 	fmt.Print("› ")
 
 	reader := bufio.NewReader(os.Stdin)
@@ -178,7 +178,7 @@ func runACPBridge(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stdout, "\nerror: %v\n", err)
 		}
-		fmt.Print("\n[swag-turn-done]\n› ")
+		fmt.Printf("\n[swag-session:%s]\n[swag-turn-done]\n› ", sess.SessionID)
 	}
 	gracefulClose()
 }

@@ -60,8 +60,12 @@ func resumeArgs(agent, session string) []string {
 	if session == "" {
 		return nil
 	}
-	switch agent {
-	case "claude":
+	k := kinds[strings.ToLower(strings.TrimSpace(agent))]
+	if k == "" && isPluginKind(agent) {
+		k = "acp"
+	}
+	switch k {
+	case "claude", "acp":
 		return []string{"--resume", session}
 	case "codex":
 		return []string{"resume", session}

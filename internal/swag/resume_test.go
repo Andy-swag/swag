@@ -29,6 +29,37 @@ func TestResumeFrom(t *testing.T) {
 	if got := resumeArgs("claude", "c"); !slices.Equal(got, []string{"--resume", "c"}) {
 		t.Errorf("claude: %v", got)
 	}
+	if got := resumeArgs("antigravity", "c"); !slices.Equal(got, []string{"--conversation", "c"}) {
+		t.Errorf("antigravity alias: %v", got)
+	}
+	if got := resumeArgs("custom-acp", "sess-42"); !slices.Equal(got, []string{"--resume", "sess-42"}) {
+		t.Errorf("acp plugin: %v", got)
+	}
+}
+
+func TestExtractACPSessionIDAndIdleMarker(t *testing.T) {
+	readyScreen := "Plugin (fast-model) ready [swag-session:sess_abc-123]\n› "
+	if got := extractACPSessionID(readyScreen); got != "sess_abc-123" {
+		t.Fatalf("ready banner session = %q, want sess_abc-123", got)
+	}
+	if st, ready := acpBridgeScreenStatus(readyScreen, false); st != "idle" || !ready {
+		t.Fatalf("ready banner status = (%q,%v), want (idle,true)", st, ready)
+	}
+
+	turnScreen := "done output\n[swag-session:sess_xyz_99]\n[swag-turn-done]\n› "
+	if got := extractACPSessionID(turnScreen); got != "sess_xyz_99" {
+		t.Fatalf("turn banner session = %q, want sess_xyz_99", got)
+	}
+	if st, ready := acpBridgeScreenStatus(turnScreen, true); st != "idle" || !ready {
+		t.Fatalf("turn banner status = (%q,%v), want (idle,true)", st, ready)
+	}
+
+	if got := extractACPSessionID("no marker here"); got != "" {
+		t.Fatalf("unexpected session: %q", got)
+	}
+	if got := extractACPSessionID("[swag-session:bad id]"); got != "" {
+		t.Fatalf("invalid whitespace session should be ignored, got %q", got)
+	}
 }
 
 func TestRouterDocChanged(t *testing.T) {
