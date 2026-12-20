@@ -597,7 +597,7 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 
 /* ─── main ─── */
 .main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.view { display: flex; flex-direction: column; min-height: 0; flex: 1; padding-top: env(safe-area-inset-top); }
+.view { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; padding-top: env(safe-area-inset-top); overflow-x: hidden; }
 .d-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); min-height: 61px; }
 .back { display: none; margin-left: -6px; }
 #detail .back, #v-ext .back { display: inline-grid; }
@@ -630,7 +630,7 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 
 /* ─── viewer ─── */
 .viewer { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-.viewer.chatbg { background: var(--bg); overflow: auto; outline: none; }
+.viewer.chatbg { background: var(--bg); overflow-x: hidden; overflow-y: auto; outline: none; }
 .viewer > .screen, .viewer > .log, .viewer > .chat { display: none; }
 .viewer[data-mode="screen"] > .screen, .viewer[data-mode="log"] > .log { display: block; }
 .viewer[data-mode="chat"] > .chat { display: flex; }
@@ -851,7 +851,7 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .reply-ack { transition: none; } }
 .time-sep { margin: 18px 0 6px; text-align: center; font-size: 11px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.say { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; }
+.say { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
 .avatar { width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line); display: grid; place-items: center; background: var(--bg); margin-top: 2px; }
 .avatar img { width: 20px; height: 20px; }
 
@@ -1206,7 +1206,7 @@ a.event:hover { background: var(--bg-2); color: var(--fg); }
   border: 0; border-radius: 18px; background: transparent; box-shadow: none; outline: none;
 }
 .composer textarea:hover, .composer textarea:focus { border-color: transparent; box-shadow: none; }
-.cbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px; }
+.cbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px; min-width: 0; max-width: 100%; overflow: hidden; }
 .cbar .spacer { flex: 1; }
 /* The dispatch chips scroll sideways on narrow screens; send stays put. */
 .cbar .chips { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; overflow-x: auto; scrollbar-width: none; }
@@ -2532,4 +2532,35 @@ html[data-wp="1"] .md-code-wrap {
 .thumbs.grid .thumb img {
   aspect-ratio: 4 / 3;
   object-fit: cover;
+}
+
+/* ─── mobile iOS keyboard, auto-zoom & horizontal overflow guard (v0.9.39) ─── */
+.msg code, .msg code.code-link, .event code, .event code.code-link, .event a.fpath {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+.cbox { min-width: 0; max-width: 100%; overflow: hidden; }
+.composer { min-width: 0; max-width: 100%; }
+@media (pointer: coarse) {
+  /* Prevent iOS Safari from auto-zooming the viewport on focus (triggers when font-size < 16px). */
+  .composer textarea,
+  .reply-custom-input,
+  #login-token,
+  #super-search-input {
+    font-size: 16px;
+  }
+  .app { width: 100%; max-width: 100vw; overflow-x: hidden; }
+}
+@media (max-width: 760px) {
+  .thread { overflow-x: hidden; max-width: 100%; }
+  .msg, .say, .say > *, .event { min-width: 0; max-width: 100%; }
+  /* Compact chrome while the mobile soft keyboard is open so the timeline stays readable. */
+  :root[data-kbd="1"] .crew { display: none; }
+  :root[data-kbd="1"] .d-head { min-height: 44px; padding: 6px 12px; }
+  :root[data-kbd="1"] .pending-wrap { margin-bottom: 4px; }
+  :root[data-kbd="1"] .pending-bar { height: 28px; }
+  :root[data-kbd="1"] .composer { padding: 4px 10px 6px; }
+  :root[data-kbd="1"] .composer textarea { min-height: 36px; max-height: 84px; padding: 8px 12px 2px; line-height: 1.4; }
+  :root[data-kbd="1"] .cbar { padding: 2px 6px 6px; }
 }

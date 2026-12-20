@@ -5713,11 +5713,14 @@
   function setVH() {
     const v = window.visualViewport;
     const root = document.documentElement.style;
+    const vh = v ? v.height : innerHeight;
     // Chats and terminals that were showing their latest lines keep showing them as the keyboard takes space.
     const pinned = [...document.querySelectorAll(".viewer, #log, #screen")].filter((el) => el.offsetParent && el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX);
-    root.setProperty("--vh", (v ? v.height : innerHeight) + "px");
+    root.setProperty("--vh", vh + "px");
     pinned.forEach((el) => { el.scrollTop = el.scrollHeight; });
     root.setProperty("--vtop", (v ? Math.max(0, v.offsetTop) : 0) + "px");
+    const kbd = !!(v && narrow() && innerHeight - v.height > 140);
+    document.documentElement.dataset.kbd = kbd ? "1" : "0";
   }
   window.visualViewport?.addEventListener("resize", setVH);
   window.visualViewport?.addEventListener("scroll", setVH);
