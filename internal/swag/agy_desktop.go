@@ -140,12 +140,25 @@ func listenPorts(pid int) []string {
 	return ports
 }
 
+var agyHTTPClient = &http.Client{
+	Transport: &http.Transport{Proxy: nil},
+}
+
 // probe: this port answers the API in plain HTTP with this token.
+// Prefer Heartbeat (fast, read-only, works on Antigravity 2.42+ where
+// GetCascadeTrajectorySteps on a zero UUID hangs past 2s) and fall back
+// to GetCascadeTrajectorySteps for older versions.
 func (ls *agyServer) probe() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := ls.call(ctx, "GetCascadeTrajectorySteps", map[string]any{"cascadeId": "00000000-0000-0000-0000-000000000000"})
+	_, err := ls.call(ctx, "Heartbeat", map[string]any{})
 	var api *agyError
+	if err == nil || errors.As(err, &api) {
+		return true
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	_, err = ls.call(ctx2, "GetCascadeTrajectorySteps", map[string]any{"cascadeId": "00000000-0000-0000-0000-000000000000"})
 	return err == nil || errors.As(err, &api)
 }
 
@@ -162,7 +175,7 @@ func (ls *agyServer) call(ctx context.Context, method string, body any) (json.Ra
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
 	req.Header.Set("x-codeium-csrf-token", ls.csrf)
-	res, err := http.DefaultClient.Do(req)
+	res, err := agyHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
