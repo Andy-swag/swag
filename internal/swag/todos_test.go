@@ -843,13 +843,16 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 		t.Fatalf("expected non-loopback publicURL, got %q", got)
 	}
 	if r := routerRotateReason("codex", ctxUsage{Used: 52000, Window: 475000}, 75, 6*time.Minute); r != "" {
-		t.Fatalf("expected codex NOT to rotate at 52K / 6m under quality-first policy, got %q", r)
+		t.Fatalf("expected codex NOT to rotate at 52K / 6m under dynamic policy, got %q", r)
 	}
-	if r := routerRotateReason("antigravity", ctxUsage{Used: 160000, Window: 1000000}, 75, 3*time.Hour); r == "" {
-		t.Fatalf("expected long-idle rotation at 160K / 3h")
+	if r := routerRotateReason("antigravity", ctxUsage{Used: 250000, Window: 1000000}, 75, time.Minute); r != "" {
+		t.Fatalf("expected 1M-window model NOT to rotate at 250K (25%%) without hardcoded 250K cap, got %q", r)
 	}
-	if r := routerRotateReason("codex", ctxUsage{Used: 255000, Window: 475000}, 75, time.Minute); r == "" {
-		t.Fatalf("expected 250K absolute token cap rotation")
+	if r := routerRotateReason("antigravity", ctxUsage{Used: 420000, Window: 1000000}, 75, 3*time.Hour); r == "" {
+		t.Fatalf("expected long-idle rotation at 42%% / 3h")
+	}
+	if r := routerRotateReason("codex", ctxUsage{Used: 360000, Window: 475000}, 75, time.Minute); r == "" {
+		t.Fatalf("expected >=75%% dynamic window rotation")
 	}
 
 	// 2i. Collie v0.4.x absorbed: Gzip + ETag 304, Worker EndedAt 12h retention, TimerRun 10-cap, MsgStates & Region-400.

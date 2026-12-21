@@ -67,6 +67,11 @@ func serve() {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	hubLock, err := acquireHubLock(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer hubLock.Close()
 	if *token == "" {
 		*token = loadOrCreateToken(filepath.Join(dir, "token"), filepath.Join(home, ".config/swag/token"))
 	} else {
@@ -117,6 +122,7 @@ func serve() {
 		log.Fatal(err)
 	}
 	sup.flush()
+	checkpointWAL(sup.db, filepath.Join(dir, "swag.db"), true)
 	os.Remove(filepath.Join(dir, "addr"))
 }
 

@@ -257,7 +257,7 @@ func isWorkerSlugToken(s string) bool {
 func parseSpawnArgs(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	vals := map[string]string{"thread": mainThread}
 	seen := map[string]bool{}
-	var sub bool
+	var sub, oneShot bool
 	var pos []string
 
 	i := 0
@@ -284,6 +284,15 @@ func parseSpawnArgs(args []string, in io.Reader, tty bool) (map[string]any, erro
 					sub = eqVal == "true" || eqVal == "1"
 				} else {
 					sub = true
+				}
+				continue
+			}
+			if name == "oneshot" {
+				seen["oneshot"] = true
+				if hasEq {
+					oneShot = eqVal == "true" || eqVal == "1"
+				} else {
+					oneShot = true
 				}
 				continue
 			}
@@ -329,6 +338,9 @@ func parseSpawnArgs(args []string, in io.Reader, tty bool) (map[string]any, erro
 	if seen["subscribe"] {
 		body["subscribe"] = sub
 	}
+	if seen["oneshot"] {
+		body["oneshot"] = oneShot
+	}
 	if seen["machine"] {
 		body["machine"] = vals["machine"]
 	}
@@ -341,7 +353,7 @@ func parseSpawnArgs(args []string, in io.Reader, tty bool) (map[string]any, erro
 func cliSpawn(args []string) error {
 	body, err := parseSpawnArgs(args, os.Stdin, isTerminal(os.Stdin))
 	if err == flag.ErrHelp {
-		fmt.Println("usage: swag spawn [--name N] [--machine M] [--group G] [--role R] [--kind K] [--model ID] [--effort E] [--cwd DIR] [--thread T] [--subscribe] [--resume W] [--auth-profile P] [--task \"...\"] \"task brief\"")
+		fmt.Println("usage: swag spawn [--name N] [--machine M] [--group G] [--role R] [--kind K] [--model ID] [--effort E] [--cwd DIR] [--thread T] [--subscribe] [--oneshot] [--resume W] [--auth-profile P] [--task \"...\"] \"task brief\"")
 		return nil
 	}
 	if err != nil {
@@ -379,12 +391,13 @@ func cliSend(args []string) error {
 func cliReport(args []string) error {
 	fs := flag.NewFlagSet("report", flag.ExitOnError)
 	worker := fs.String("worker", "", "worker name (default: detected from the herdr pane)")
+	done := fs.Bool("done", false, "auto-hibernate this worker after a 6s grace window (resumable via --resume)")
 	fs.Parse(args)
 	t, err := textArg(fs)
 	if err != nil {
 		return err
 	}
-	b, err := cliCall("POST", "/api/super/report", map[string]any{"worker": *worker, "pane": os.Getenv("HERDR_PANE_ID"), "text": t})
+	b, err := cliCall("POST", "/api/super/report", map[string]any{"worker": *worker, "pane": os.Getenv("HERDR_PANE_ID"), "text": t, "done": *done})
 	if err == nil {
 		printResult(b)
 	}
@@ -491,13 +504,14 @@ func cliTimer(args []string) error {
 		machine := fs.String("machine", "", "target machine name/id (e.g. gpu-node-1)")
 		group := fs.String("group", "", "target dispatch group (e.g. compute, local)")
 		role := fs.String("role", "", "role profile (e.g. infra-worker, ops-auditor)")
+		checkCmd := fs.String("check-cmd", "", "optional local Hub shell pre-check; exit 0 with empty stdout skips waking router")
 		fs.Parse(args[1:])
 		if fs.NArg() < 2 {
-			return fmt.Errorf(`usage: swag timer add [--thread T] [--to worker] [--machine M] [--group G] [--role R] "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>" <text>`)
+			return fmt.Errorf(`usage: swag timer add [--thread T] [--to worker] [--machine M] [--group G] [--role R] [--check-cmd CMD] "<every 2h | daily 09:00 | weekdays 09:00 | weekly mon,thu 09:00 | in 30m | at 2026-11-18 09:00>" <text>`)
 		}
 		b, err := cliCall("POST", "/api/super/timers", map[string]any{
 			"spec": fs.Arg(0), "text": strings.Join(fs.Args()[1:], " "),
-			"thread": *thread, "target": *to, "machine": *machine, "group": *group, "role": *role, "owner": by(),
+			"thread": *thread, "target": *to, "machine": *machine, "group": *group, "role": *role, "check_cmd": *checkCmd, "owner": by(),
 		})
 		if err == nil {
 			printResult(b)
@@ -821,8 +835,8 @@ tidies memory/. Its journal is in dreams/.
 - ` + "`{{BIN}} show ID`" + ` — expand any id (trigger t12, thread github:org/repo#4, worker name).
   Results contain further ids: follow them hop by hop to recall older context. Long
   texts in events are cut short with "spilled": show their id for the full text.
-- ` + "`{{BIN}} timer add \"every 2h|daily 09:00|weekdays 09:00|weekly mon,thu 09:00|in 30m|at 2026-11-18 09:00\" \"text\" [--to WORKER]`" + `
-  schedules a future event (follow-ups, recurring checks); ` + "`timer ls`" + `, ` + "`timer rm ID`" + `.
+- ` + "`{{BIN}} timer add \"every 2h|daily 09:00|weekdays 09:00|weekly mon,thu 09:00|in 30m|at 2026-11-18 09:00\" \"text\" [--to WORKER] [--check-cmd \"<local cmd>\"]`" + `
+  schedules a future event (follow-ups, recurring checks); ` + "`--check-cmd`" + ` runs a zero-token Hub pre-check and skips waking you if exit 0 with empty stdout; ` + "`timer ls`" + `, ` + "`timer rm ID`" + `.
 - ` + "`{{BIN}} todo add --title \"...\" [--source feishu|agent|manual] [--priority high|medium|low] [--due \"...\"] [--link URL] [--detail \"...\"]`" + `
   records a structured item in the human's Todo center (` + "`todo ls [--open] [--detail]`" + `, ` + "`todo update ID [--append \"...\"] [--priority P] [--due D]`" + `, ` + "`todo done ID [--note \"...\"]`" + `, ` + "`todo open ID`" + `, ` + "`todo rm ID`" + `).
   - When a message includes ` + "`[todo:td-xxxx]`" + `, note that ID in ` + "`memory/tasks/<slug>.md`" + ` and run ` + "`{{BIN}} todo done td-xxxx --note \"<evidence>\"`" + ` once finished or confirmed no longer needed.

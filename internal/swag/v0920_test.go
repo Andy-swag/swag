@@ -94,17 +94,21 @@ func TestWalkCodexRolloutsRecentAndCache(t *testing.T) {
 }
 
 func TestQualityFirstRouterRotation(t *testing.T) {
-	// Short 10m idle with 60K tokens should NOT rotate under quality-first policy.
+	// Short 10m idle with 60K tokens should NOT rotate.
 	if reason := routerRotateReason("codex", ctxUsage{Used: 60000, Window: 400000}, 75, 10*time.Minute); reason != "" {
 		t.Fatalf("unexpected short-idle rotation: %q", reason)
 	}
-	// 3h idle with 160K tokens SHOULD rotate.
+	// 3h idle with 160K / 400K (40%) SHOULD rotate.
 	if reason := routerRotateReason("codex", ctxUsage{Used: 160000, Window: 400000}, 75, 3*time.Hour); reason == "" {
-		t.Fatalf("expected long-idle rotation at 3h / 160K")
+		t.Fatalf("expected long-idle rotation at 3h / 40%%")
 	}
-	// 250K hard cap triggers regardless of window size.
-	if reason := routerRotateReason("codex", ctxUsage{Used: 250000, Window: 1000000}, 75, 0); reason == "" {
-		t.Fatalf("expected 250K hard cap rotation")
+	// 250K on a 1M window (25%) must NOT prematurely rotate under dynamic handover.
+	if reason := routerRotateReason("codex", ctxUsage{Used: 250000, Window: 1000000}, 75, 0); reason != "" {
+		t.Fatalf("unexpected rotation at 25%% of 1M window: %q", reason)
+	}
+	// 760K on a 1M window (76%) SHOULD rotate.
+	if reason := routerRotateReason("codex", ctxUsage{Used: 760000, Window: 1000000}, 75, 0); reason == "" {
+		t.Fatalf("expected rotation at 76%% of 1M window")
 	}
 }
 

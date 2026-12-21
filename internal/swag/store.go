@@ -60,6 +60,7 @@ type Worker struct {
 	IdleSince  time.Time  `json:"idle_since,omitempty"`
 	Ended      bool       `json:"ended,omitempty"`
 	EndedAt    time.Time  `json:"ended_at,omitempty"`
+	OneShot    bool       `json:"oneshot,omitempty"`
 	// Session is its agent's conversation id, kept after it stops so a later
 	// `spawn --resume` can carry on where it left off.
 	Session string `json:"session,omitempty"`
@@ -117,8 +118,9 @@ type Timer struct {
 	Machine string     `json:"machine,omitempty"` // optional target machine name/id
 	Group   string     `json:"group,omitempty"`   // optional target dispatch group (e.g. compute, local, hub)
 	Role    string     `json:"role,omitempty"`    // optional role profile (e.g. infra-worker, ops-auditor)
-	Text    string     `json:"text"`
-	NextRun time.Time  `json:"next_run"`
+	Text     string     `json:"text"`
+	CheckCmd string     `json:"check_cmd,omitempty"` // optional local Hub pre-filter: exit 0 + empty stdout skips waking router
+	NextRun  time.Time  `json:"next_run"`
 	LastRun *time.Time `json:"last_run,omitempty"`
 	Runs    []TimerRun `json:"runs,omitempty"`
 	Enabled bool       `json:"enabled"`

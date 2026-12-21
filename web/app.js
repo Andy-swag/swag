@@ -5288,6 +5288,7 @@
           const rawP = unesc(p);
           return `${pre}${keep(`<a ${fileLinkAttrs(rawP, p, "打开这个文件")}>${window.SwagChat?.fileChipLabel?.(rawP, p) || p}</a>`)}`;
         });
+      r = window.SwagChat?.formatMicroColor?.(r, keep) ?? r;
       while (r.includes("\u0001")) r = r.replace(/\u0001(\d+)\u0001/g, (_, n) => stash[+n]);
       return r;
     };

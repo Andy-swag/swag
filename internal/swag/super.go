@@ -365,24 +365,7 @@ func (sp *Super) tick(parent context.Context) {
 	// 1. Timers → triggers (defer cleanly while dreaming or handing over).
 	for _, t := range sp.st.Timers {
 		if sp.dream == nil && sp.handover == nil && t.Enabled && !t.NextRun.After(now) {
-			at := now
-			t.LastRun = &at; t.advance(now)
-			text := t.Text
-			var meta []string
-			if t.Machine != "" {
-				meta = append(meta, "machine="+t.Machine)
-			}
-			if t.Group != "" {
-				meta = append(meta, "group="+t.Group)
-			}
-			if t.Role != "" {
-				meta = append(meta, "role="+t.Role)
-			}
-			if len(meta) > 0 {
-				text = "[timer dispatch: " + strings.Join(meta, " ") + "] " + text
-			}
-			trig := sp.ingestLocked("timer", t.Thread, t.ID, text, "", t.Target, t.ID)
-			recordTimerRun(t, at, trig.ID, true, "")
+			sp.fireTimerLocked(t, now)
 		}
 	}
 	// 2. Worker lifecycle → triggers for the router.
@@ -1006,6 +989,7 @@ type SpawnOptions struct {
 	AuthProfile string
 	MachineSet  bool // whether caller explicitly provided machine
 	ForceNative bool
+	OneShot     bool
 }
 
 func (sp *Super) pickMachineForGroupLocked(group string) (string, error) {
@@ -1140,7 +1124,7 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("directory not found: %s", dir)
 	}
-	w := &Worker{Name: name, Kind: kind, Model: model, Effort: effort, Role: roleName, AuthProfile: authProfile, FallbackUsed: nativeFallbackTriggered || opts.ForceNative, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, CreatedBy: by, CreatedAt: time.Now(), Status: "starting", Session: resume}
+	w := &Worker{Name: name, Kind: kind, Model: model, Effort: effort, Role: roleName, AuthProfile: authProfile, FallbackUsed: nativeFallbackTriggered || opts.ForceNative, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, CreatedBy: by, CreatedAt: time.Now(), Status: "starting", Session: resume, OneShot: opts.OneShot}
 	if nativeFallbackTriggered {
 		sp.addEntryLocked("event", thread, "模型池暂无可用上游，"+name+" 已自动切换原生订阅直连兜底", name, "info")
 	}

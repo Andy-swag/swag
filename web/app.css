@@ -2701,3 +2701,34 @@ html[data-wp="1"] .md-code-wrap {
   :root[data-kbd="1"] .composer textarea { min-height: 36px; max-height: 84px; padding: 8px 12px 2px; line-height: 1.4; }
   :root[data-kbd="1"] .cbar { padding: 2px 6px 6px; }
 }
+
+/* ─── 5% semantic micro-color rich-text badges & highlight (v0.9.49) ─── */
+.mc-badge {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  font-size: 0.82em; font-weight: 600; line-height: 1.45; vertical-align: 1px;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.mc-ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+}
+.mc-warn {
+  color: var(--attn);
+  background: color-mix(in srgb, var(--attn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--attn) 30%, transparent);
+}
+.mc-danger {
+  color: var(--hl-del);
+  background: color-mix(in srgb, var(--hl-del) 12%, transparent);
+  border-color: color-mix(in srgb, var(--hl-del) 30%, transparent);
+}
+.mc-info {
+  color: var(--hl-ty);
+  background: color-mix(in srgb, var(--hl-ty) 11%, transparent);
+  border-color: color-mix(in srgb, var(--hl-ty) 26%, transparent);
+}
+.mc-hl {
+  padding: 0.05em 0.28em; border-radius: 4px; color: inherit;
+  background: color-mix(in srgb, var(--attn) 17%, transparent);
+}

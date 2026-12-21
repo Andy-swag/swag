@@ -132,7 +132,7 @@ func larkStartsWithBlock(s string) bool {
 //     enforces '> ' spacing, and surrounds blockquote blocks with blank lines;
 //   - surrounds GFM tables and horizontal rules with blank lines.
 func normalizeLarkMarkdown(s string) string {
-	s = strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n")
+	s = downgradeSemanticMarkup(strings.ReplaceAll(strings.TrimSpace(s), "\r\n", "\n"))
 	if s == "" {
 		return ""
 	}

@@ -12,7 +12,10 @@ import (
 )
 
 const (
-	routerAutoHandoverCap = 250000
+	// Fallback token cap only when the model's context window size is unknown.
+	routerUnknownWindowCap = 750000
+	idleColdCachePct       = 40
+	idleColdCacheFallback  = 250000
 )
 
 var routerIdleTrack struct {
@@ -20,22 +23,27 @@ var routerIdleTrack struct {
 	since time.Time
 }
 
-func idleColdCacheThreshold(kind string) (idleAfter time.Duration, minTokens int) {
-	// Quality-first policy (Collie v0.4.5): only rotate on long absence (>=3h)
-	// with substantial context (>=150K) so active multi-turn continuity stays intact.
-	return 3 * time.Hour, 150000
+func idleColdCacheThreshold(kind string) (idleAfter time.Duration, minPct int) {
+	// Dynamic long-context policy: only rotate on long absence (>=3h) once context
+	// fills a substantial fraction (>=40%) of the active model's window.
+	return 3 * time.Hour, idleColdCachePct
 }
 
 func routerRotateReason(kind string, u ctxUsage, pctLimit int, idleFor time.Duration) string {
 	if pctLimit > 0 && u.Pct() >= pctLimit {
 		return fmt.Sprintf("用了 %d%%", u.Pct())
 	}
-	if u.Used >= routerAutoHandoverCap {
+	if u.Window <= 0 && u.Used >= routerUnknownWindowCap {
 		return fmt.Sprintf("达到 %dK tokens 上限", u.Used/1000)
 	}
-	idleAfter, minTok := idleColdCacheThreshold(kind)
-	if idleFor >= idleAfter && u.Used >= minTok {
-		return fmt.Sprintf("空闲缓存已冷（%dK tokens）", u.Used/1000)
+	idleAfter, minPct := idleColdCacheThreshold(kind)
+	if idleFor >= idleAfter {
+		if u.Window > 0 && u.Pct() >= minPct {
+			return fmt.Sprintf("空闲缓存已冷（%d%% / %dK tokens）", u.Pct(), u.Used/1000)
+		}
+		if u.Window <= 0 && u.Used >= idleColdCacheFallback {
+			return fmt.Sprintf("空闲缓存已冷（%dK tokens）", u.Used/1000)
+		}
 	}
 	return ""
 }
@@ -50,8 +58,8 @@ func routerRotateReason(kind string, u ctxUsage, pctLimit int, idleFor time.Dura
 // every prompt names; memoryBudget adds messages.md, which the hub writes, for
 // the memory page.
 const (
-	upFrontBudget = 6 << 10
-	memoryBudget  = upFrontBudget + 2<<10
+	upFrontBudget = 24 << 10
+	memoryBudget  = upFrontBudget + 8<<10
 )
 
 type handover struct {

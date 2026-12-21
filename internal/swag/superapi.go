@@ -384,6 +384,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		Effort      string  `json:"effort"`
 		Subscribe   *bool   `json:"subscribe"`
 		Resume      string  `json:"resume"` // a stopped worker to carry on from
+		OneShot     bool    `json:"oneshot"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -439,10 +440,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		machineSet = true
 	}
 	wk, started, err := s.sup.SpawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.By, machine, body.Model, body.Effort, sub, session, SpawnOptions{
-		Role:        body.Role,
-		Group:       body.Group,
-		AuthProfile: body.AuthProfile,
-		MachineSet:  machineSet,
+		Role: body.Role, Group: body.Group, AuthProfile: body.AuthProfile, MachineSet: machineSet, OneShot: body.OneShot,
 	})
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
@@ -487,14 +485,14 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	}
 	t := sp.ingestLocked("router", body.Thread, routerName, body.Text, "", body.To, "")
 	sp.mu.Unlock()
+	sp.cancelOneShotHibernate(body.To)
 	writeJSON(w, 202, map[string]any{"trigger": t.ID, "note": "queued; delivered when the worker is free"})
 }
 
 func (s *Server) superReport(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Worker string `json:"worker"`
-		Pane   string `json:"pane"`
-		Text   string `json:"text"`
+		Worker, Pane, Text string
+		Done               bool `json:"done"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -515,6 +513,7 @@ func (s *Server) superReport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": err.Error()})
 		return
 	}
+	if body.Done || s.sup.isOneShotWorker(name) { s.sup.scheduleOneShotHibernate(name) }
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -693,17 +692,12 @@ func sortedTimers(ts []*Timer) []*Timer {
 
 func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Spec    string `json:"spec"`
-		Text    string `json:"text"`
-		Thread  string `json:"thread"`
-		Target  string `json:"target"`
-		Machine string `json:"machine"`
-		Group   string `json:"group"`
-		Role    string `json:"role"`
-		Owner   string `json:"owner"`
+		Spec, Text, Thread, Target, Machine, Group, Role, Owner string
+		CheckCmd                                                string `json:"check_cmd"`
 	}
-	if !decode(w, r, &body) {
-		return
+	if !decode(w, r, &body) { return }
+	if strings.TrimSpace(body.CheckCmd) != "" {
+		if master, _ := s.identity(r); !master { writeJSON(w, 403, map[string]any{"error": "check_cmd requires hub master token"}); return }
 	}
 	next, err := parseSpec(body.Spec, time.Now())
 	if err != nil || strings.TrimSpace(body.Text) == "" {
@@ -722,7 +716,7 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 	t := &Timer{
 		ID: sp.st.nextID("m"), Spec: strings.TrimSpace(body.Spec), Thread: body.Thread, Target: strings.TrimSpace(body.Target),
 		Machine: strings.TrimSpace(body.Machine), Group: strings.TrimSpace(body.Group), Role: strings.TrimSpace(body.Role),
-		Text: body.Text, NextRun: next, Enabled: true, Owner: body.Owner,
+		Text: body.Text, CheckCmd: strings.TrimSpace(body.CheckCmd), NextRun: next, Enabled: true, Owner: body.Owner,
 	}
 	sp.st.Timers = append(sp.st.Timers, t)
 	sp.changed()

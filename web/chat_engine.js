@@ -713,11 +713,22 @@
     });
   }
 
+  // 5% semantic micro-color badges ([!ok|warn|danger|info:label]) and ==highlight==.
+  function formatMicroColor(s, keep) {
+    if (!s || (!s.includes("[!") && !s.includes("=="))) return s;
+    const wrap = typeof keep === "function" ? keep : (h) => h;
+    return s
+      .replace(/\[!(ok|warn|danger|info):([^\[\]\n]{1,64})\]/g, (_, tone, label) =>
+        wrap(`<span class="mc-badge mc-${tone}">${label}</span>`))
+      .replace(/==([^=\n]+)==/g, (_, txt) => wrap(`<mark class="mc-hl">${txt}</mark>`));
+  }
+
   window.SwagChat = {
     init,
     patchHTML,
     patchAskBox,
     toggleCustomReplyOpt,
+    formatMicroColor,
     syncAppBadge,
     fileChipLabel,
     formatTokens,

@@ -122,12 +122,47 @@ func (sp *Super) legacyMemory() bool {
 
 const migrateNote = "memory.md (and memory-archive.md, if present) are the old single-file memory. Move their contents into memory/ as laid out in ROUTER.md (instructions, notes with an index, one file per open task, finished work to tasks/done/), then delete those two files."
 
+const (
+	inlineFileMaxBytes  = 20 << 10 // 20 KiB per up-front memory file
+	inlineTotalMaxBytes = 40 << 10 // 40 KiB total Turn-1 inline budget
+)
+
+func readInlineMemoryFile(path string, maxBytes int, tailNewest bool) (string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return "", false
+	}
+	if len(s) <= maxBytes {
+		return s, false
+	}
+	if tailNewest {
+		// Keep newest trailing lines cleanly on a UTF-8 line boundary.
+		cut := len(s) - maxBytes
+		if nl := strings.IndexByte(s[cut:], '\n'); nl >= 0 && cut+nl+1 < len(s) {
+			cut += nl + 1
+		}
+		return "…(older entries truncated; read full file if needed)\n" + s[cut:], true
+	}
+	// Trim cleanly on UTF-8 rune boundary.
+	r := []rune(s)
+	for len(string(r)) > maxBytes && len(r) > 0 {
+		r = r[:len(r)-max(1, len(r)/16)]
+	}
+	return string(r) + "\n…(truncated; read full file if needed)", true
+}
+
 // sessionStart is the preamble of a fresh session's first prompt.
+// Key up-front memory files are inlined directly (bounded by inlineTotalMaxBytes)
+// so Turn-1 gets prompt-cache reuse without sequential read_file round-trips.
 func (sp *Super) sessionStart() string {
 	var b strings.Builder
-	b.WriteString("[swag] Session start. Read ROUTER.md, then memory/instructions.md, memory/notes/index.md, memory/messages.md")
+	b.WriteString("[swag] Session start. Key up-front memory files are inlined below (re-read from disk only if truncated or updated); also read ROUTER.md")
 	if t := sp.openTasks(); len(t) > 0 {
-		fmt.Fprintf(&b, " and the open tasks in memory/tasks/ (%s)", strings.Join(t, ", "))
+		fmt.Fprintf(&b, " and open tasks in memory/tasks/ (%s)", strings.Join(t, ", "))
 	} else {
 		b.WriteString(" (memory/tasks/ is empty: no open work)")
 	}
@@ -136,6 +171,26 @@ func (sp *Super) sessionStart() string {
 		b.WriteString("Also read memory.md. " + migrateNote + " Do that once these events are handled.\n")
 	} else if n := sp.upFrontSize(); n > upFrontBudget*2 {
 		fmt.Fprintf(&b, "The up-front files (instructions, notes/index.md, open tasks) are %d KB, a lot for every session: once these events are handled, bring them to ~%d KB (detail into notes/, finished work into tasks/done/).\n", n/1024, upFrontBudget/1024)
+	}
+	remaining := inlineTotalMaxBytes
+	for _, spec := range []struct {
+		rel  string
+		tail bool
+	}{
+		{"instructions.md", false},
+		{"notes/index.md", false},
+		{"messages.md", true},
+	} {
+		if remaining <= 256 {
+			break
+		}
+		budget := min(inlineFileMaxBytes, remaining)
+		body, _ := readInlineMemoryFile(filepath.Join(sp.memDir(), spec.rel), budget, spec.tail)
+		if body == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "\n--- memory/%s ---\n%s\n", spec.rel, body)
+		remaining -= len(body)
 	}
 	return b.String()
 }
