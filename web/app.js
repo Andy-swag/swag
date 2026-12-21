@@ -5715,12 +5715,15 @@
     root.setProperty("--vh", vh + "px");
     pinned.forEach((el) => { el.scrollTop = el.scrollHeight; });
     root.setProperty("--vtop", (v ? Math.max(0, v.offsetTop) : 0) + "px");
-    const kbd = !!(v && narrow() && innerHeight - v.height > 140);
+    const typing = !!document.activeElement?.matches("textarea, input:not([type=checkbox],[type=radio],[type=file])");
+    const kbd = !!(narrow() && ((v && innerHeight - v.height > 110) || (typing && matchMedia("(pointer: coarse)").matches)));
     document.documentElement.dataset.kbd = kbd ? "1" : "0";
   }
   window.visualViewport?.addEventListener("resize", setVH);
   window.visualViewport?.addEventListener("scroll", setVH);
   addEventListener("resize", setVH);
+  document.addEventListener("focusin", () => setTimeout(setVH, 0));
+  document.addEventListener("focusout", () => setTimeout(setVH, 60));
   setVH();
 
   // ───────────────────────────── boot
