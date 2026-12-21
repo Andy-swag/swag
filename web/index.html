@@ -18,9 +18,11 @@
     // Apply this device's look before first paint (see 偏好设置).
     try {
       const g = (k) => JSON.parse(localStorage.getItem("swag." + k) || "null");
-      const t = g("theme"), x = g("text");
+      const t = g("theme"), x = g("text"), wp = g("wallpaper.v2") || g("wallpaper.v1");
       if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
       if (x === "small" || x === "large") document.documentElement.dataset.text = x;
+      const skin = wp && (wp.skin === "sakura" || wp.skin === "slamdunk") ? wp.skin : "slamdunk";
+      document.documentElement.dataset.skin = skin;
     } catch {}
   </script>
 </head>
