@@ -48,6 +48,11 @@ type External struct {
 	Live bool `json:"live"`
 	// CanTakeOver: it can be continued in a herdr pane from here.
 	CanTakeOver bool `json:"can_take_over,omitempty"`
+	// BySwag: true when this external conversation was initiated by Swag
+	// (a Swag worker, router, or dream session) rather than opened directly
+	// by the user in a desktop/CLI client.
+	BySwag     bool   `json:"by_swag,omitempty"`
+	SwagWorker string `json:"swag_worker,omitempty"`
 
 	path, format string
 	reg          *claudeReg
@@ -621,8 +626,84 @@ func (s *Server) listExternal(w http.ResponseWriter, r *http.Request) {
 		}(m)
 	}
 	wg.Wait()
+	all = s.annotateSwagExternal(all)
 	sortSessions(all)
 	writeJSON(w, 200, map[string]any{"sessions": all})
+}
+
+func externalSessionKey(e *External) string {
+	if e == nil {
+		return ""
+	}
+	if sid := strings.TrimSpace(e.Session); sid != "" {
+		return sid
+	}
+	id := strings.TrimSpace(e.ID)
+	if strings.HasPrefix(id, "ag-") {
+		rest := id[3:]
+		if at := strings.IndexByte(rest, '@'); at >= 0 {
+			rest = rest[:at]
+		}
+		return strings.TrimSpace(rest)
+	}
+	return ""
+}
+
+func isSwagWorkspaceCwd(cwd string) bool {
+	p := strings.ReplaceAll(strings.TrimSpace(cwd), "\\", "/")
+	return strings.Contains(p, "/.swag/dream-work") || strings.Contains(p, "/.swag/router")
+}
+
+// annotateSwagExternal returns shallow copies of external sessions annotated
+// with BySwag / SwagWorker without mutating shared cached remote pointers.
+func (s *Server) annotateSwagExternal(all []*External) []*External {
+	if len(all) == 0 {
+		return all
+	}
+	workerBySession := map[string]string{}
+	workerNames := map[string]bool{routerName: true}
+	if s.sup != nil {
+		s.sup.mu.Lock()
+		for _, w := range s.sup.st.Workers {
+			if w == nil {
+				continue
+			}
+			workerNames[w.Name] = true
+			if sid := strings.TrimSpace(w.Session); sid != "" {
+				workerBySession[sid] = w.Name
+			}
+		}
+		s.sup.mu.Unlock()
+	}
+	history.Lock()
+	for _, h := range history.list {
+		if h.Session != "" && workerNames[h.Name] {
+			if _, exists := workerBySession[h.Session]; !exists {
+				workerBySession[h.Session] = h.Name
+			}
+		}
+	}
+	history.Unlock()
+
+	out := make([]*External, len(all))
+	for i, e := range all {
+		if e == nil {
+			continue
+		}
+		cp := *e
+		sid := externalSessionKey(&cp)
+		if wname, ok := workerBySession[sid]; ok {
+			cp.BySwag = true
+			cp.SwagWorker = wname
+		} else if isSwagWorkspaceCwd(cp.Cwd) {
+			cp.BySwag = true
+			if cp.SwagWorker == "" {
+				cp.SwagWorker = routerName
+			}
+		}
+		out[i] = &cp
+	}
+	return out
 }
 
 // remoteExternal is the hub's last copy of each computer's session list.

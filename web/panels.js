@@ -1990,8 +1990,18 @@
     groupEl.hidden = !hasAny;
     if (!hasAny) return;
 
+    let origin = "all";
+    try {
+      const saved = localStorage.getItem("swag.clientOrigin");
+      if (saved === "mine" || saved === "swag" || saved === "all") origin = saved;
+    } catch {}
+    const matchOrigin = (x) => origin === "mine" ? !x.bySwag : origin === "swag" ? !!x.bySwag : true;
+    const mineCount = items.filter((x) => !x.bySwag).length;
+    const swagCount = items.length - mineCount;
+    const originItems = items.filter(matchOrigin);
+
     const machines = new Map();
-    for (const x of items) {
+    for (const x of originItems) {
       const k = x.machine || "local";
       const cur = machines.get(k) || { id: k, label: x.mLabel || k, n: 0, live: 0 };
       cur.n++;
@@ -2006,6 +2016,14 @@
       if (!tabsEl._bound) {
         tabsEl._bound = true;
         tabsEl.addEventListener("click", (ev) => {
+          const obtn = ev.target.closest("[data-co-filter]");
+          if (obtn) {
+            ev.preventDefault();
+            const v = obtn.dataset.coFilter || "all";
+            try { localStorage.setItem("swag.clientOrigin", v); } catch {}
+            tabsEl._onChange?.();
+            return;
+          }
           const btn = ev.target.closest("[data-cm-filter]");
           if (!btn) return;
           ev.preventDefault();
@@ -2016,17 +2034,29 @@
       }
       tabsEl._onChange = opts.onChange;
       const mList = [...machines.values()];
-      tabsEl.hidden = mList.length < 1;
-      if (mList.length >= 1) {
-        const pills = [
-          `<button type="button" class="ct-pill${!filter ? " on" : ""}" data-cm-filter="" title="显示所有机器上的客户端对话">全部 <span>${items.length}</span></button>`,
-          ...mList.map((m) => `<button type="button" class="ct-pill${filter === m.id ? " on" : ""}" data-cm-filter="${esc(m.id)}" title="只看 ${esc(m.label)} 上的客户端对话">${esc(m.label)} <span>${m.n}</span></button>`),
-        ];
-        tabsEl.innerHTML = pills.join("");
+      const showOrigin = swagCount > 0 || origin !== "all";
+      tabsEl.hidden = !showOrigin && mList.length < 2;
+      const rows = [];
+      if (showOrigin) {
+        rows.push(
+          `<div class="ct-row ct-origin" role="tablist" aria-label="按来源筛选">`
+          + `<button type="button" class="ct-pill${origin === "all" ? " on" : ""}" data-co-filter="all" title="显示全部对话">全部 <span>${items.length}</span></button>`
+          + `<button type="button" class="ct-pill${origin === "mine" ? " on" : ""}" data-co-filter="mine" title="仅显示你在客户端打开的对话">客户端自开 <span>${mineCount}</span></button>`
+          + `<button type="button" class="ct-pill${origin === "swag" ? " on" : ""}" data-co-filter="swag" title="仅显示由 Swag 触发的对话">Swag 触发 <span>${swagCount}</span></button>`
+          + `</div>`
+        );
       }
+      if (mList.length >= 2 || (!showOrigin && mList.length >= 1)) {
+        const pills = [
+          `<button type="button" class="ct-pill${!filter ? " on" : ""}" data-cm-filter="" title="显示所有机器上的对话">全部机器 <span>${originItems.length}</span></button>`,
+          ...mList.map((m) => `<button type="button" class="ct-pill${filter === m.id ? " on" : ""}" data-cm-filter="${esc(m.id)}" title="只看 ${esc(m.label)} 上的对话">${esc(m.label)} <span>${m.n}</span></button>`),
+        ];
+        rows.push(`<div class="ct-row ct-machines">${pills.join("")}</div>`);
+      }
+      tabsEl.innerHTML = rows.join("");
     }
 
-    const filtered = filter ? items.filter((x) => (x.machine || "local") === filter) : items;
+    const filtered = filter ? originItems.filter((x) => (x.machine || "local") === filter) : originItems;
     if (countEl) {
       const liveN = filtered.filter((x) => x.live).length;
       countEl.textContent = liveN ? `${liveN} 在线` : (filtered.length || "");
@@ -2034,8 +2064,10 @@
     let shown = expanded ? filtered : filtered.slice(0, limit);
     const cur = curId && !shown.some((x) => x.id === curId) && filtered.find((x) => x.id === curId);
     if (cur) shown = [...shown, cur];
-    const archFiltered = filter ? archived.filter((x) => (x.machine || "local") === filter) : archived;
-    listEl.innerHTML = shown.map((x) => x.html).join("")
+    const archFiltered = archived.filter(matchOrigin).filter((x) => !filter || (x.machine || "local") === filter);
+    listEl.innerHTML = (shown.length
+      ? shown.map((x) => x.html).join("")
+      : `<li class="empty-hint">${origin === "mine" ? "暂无客户端自开对话" : origin === "swag" ? "暂无 Swag 触发对话" : "暂无对话"}</li>`)
       + (filtered.length > limit ? `<li><button type="button" class="more-row" data-act="ext-more">${expanded ? "收起" : `还有 ${filtered.length - limit} 个`}</button></li>` : "")
       + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : "");
   }

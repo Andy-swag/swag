@@ -2635,25 +2635,18 @@
   function renderSessions() {
     const many = (state.machines || []).length > 1;
     const extAt = (e) => (e.updated && !String(e.updated).startsWith("0001-01-01") ? e.updated : e.started);
-    const extRow = (e) => {
+    const extRow = (e, bySwag) => {
       const open = e.live && (!e.status || e.status === "idle" || e.status === "unknown");
       const where = [e.app || KIND_LABEL[e.kind] || e.kind, many && e.machine ? machineName(e.machine) : "", e.live && !open ? "" : ago(extAt(e))].filter(Boolean).join(" · ");
       const dot = e.live ? `<span class="dot ${esc(e.status || "unknown")}" title="${esc(EXT_STATE[e.status] || "正在运行")}"></span>` : "";
-      return `<li><a class="item ${e.live ? "" : "ended"} ${view === "ext" && extCur === e.id ? "active" : ""}" href="#/x/${encodeURIComponent(e.id)}">
-        <span class="glyph">${GLYPHS[e.kind] || GLYPHS.agent}</span>
-        <span class="body"><div class="name">${esc(extName(e))}</div><div class="sub">${esc(where)}</div></span>${dot}</a></li>`;
+      const nameHTML = bySwag ? `<span class="nm">${esc(extName(e))}</span><span class="by-swag" title="${esc(e.swag_worker ? "由 Swag 触发：" + e.swag_worker : "由 Swag 触发")}">Swag</span>` : esc(extName(e));
+      return `<li><a class="item ${e.live ? "" : "ended"} ${view === "ext" && extCur === e.id ? "active" : ""}" href="#/x/${encodeURIComponent(e.id)}"><span class="glyph">${GLYPHS[e.kind] || GLYPHS.agent}</span><span class="body"><div class="name">${nameHTML}</div><div class="sub">${esc(where)}</div></span>${dot}</a></li>`;
     };
     const histRow = (h) => {
       const sub = [KIND_LABEL[h.kind] || h.kind, many ? machineName(h.machine) : "", ago(h.ended)].filter(Boolean).join(" · ");
-      return `<li><a class="item ended ${view === "ext" && extCur === "h:" + h.id ? "active" : ""}" href="#/h/${encodeURIComponent(h.id)}">
-        <span class="glyph">${GLYPHS[h.kind] || GLYPHS.agent}</span>
-        <span class="body"><div class="name">${esc(histName(h))}</div><div class="sub">${esc(sub)}</div></span></a></li>`;
+      return `<li><a class="item ended ${view === "ext" && extCur === "h:" + h.id ? "active" : ""}" href="#/h/${encodeURIComponent(h.id)}"><span class="glyph">${GLYPHS[h.kind] || GLYPHS.agent}</span><span class="body"><div class="name">${esc(histName(h))}</div><div class="sub">${esc(sub)}</div></span></a></li>`;
     };
 
-    // 进行中: what is running or has just finished (needs-you rows are already
-    // above). Another app's session that is only open (kept alive in the
-    // background, nothing running) is listed under 最近 by its time, its dot
-    // saying it is still open.
     const going = (e) => e.live && !!e.status && e.status !== "idle" && e.status !== "unknown" && !archivedSet.has(e.id);
     const live = state.agents.filter((a) => a.name !== ROUTER && a.status !== "blocked")
       .map((a) => ({ rank: RANK[a.status] ?? 3, done: a.status === "done", html: itemHTML(a), on: view === "pane" && a.pane_id === current }))
@@ -2663,11 +2656,10 @@
     window.SwagPanels?.syncIdleReapButton?.($("#live-reap"), sup.workers, state.agents, api, esc, toast);
     window.SwagPanels?.renderLiveList?.($("#live-list"), live, liveAll, (v) => { liveAll = v; renderExt(); });
 
-    // 客户端对话: all non-Swag direct client chats (Codex/Antigravity/Claude on each machine) grouped together.
     const deckRan = (name) => name === ROUTER || sup.workers.some((w) => w.name === name);
     const allClients = [
-      ...ext.map((e) => ({ id: e.id, t: new Date(extAt(e) || 0), live: going(e) || !!e.live, machine: e.machine || "local", mLabel: machineName(e.machine) || "本机", html: extRow(e), on: view === "ext" && extCur === e.id })),
-      ...hist.filter((h) => !deckRan(h.name)).map((h) => ({ id: "h:" + h.id, t: new Date(h.ended), live: false, machine: h.machine || "local", mLabel: machineName(h.machine) || "本机", html: histRow(h), on: view === "ext" && extCur === "h:" + h.id })),
+      ...ext.map((e) => { const bySwag = !!e.by_swag || /\/\.swag\/(?:dream-work|router)(?:\/|$)/.test(String(e.cwd || "").replace(/\\/g, "/")); return { id: e.id, t: new Date(extAt(e) || 0), live: going(e) || !!e.live, bySwag, machine: e.machine || "local", mLabel: machineName(e.machine) || "本机", html: extRow(e, bySwag), on: view === "ext" && extCur === e.id }; }),
+      ...hist.filter((h) => !deckRan(h.name)).map((h) => ({ id: "h:" + h.id, t: new Date(h.ended), live: false, bySwag: false, machine: h.machine || "local", mLabel: machineName(h.machine) || "本机", html: histRow(h), on: view === "ext" && extCur === "h:" + h.id })),
     ].sort((x, y) => (Number(y.live) - Number(x.live)) || (y.t - x.t));
     window.SwagPanels?.renderClientChats?.($("#recent-group"), $("#recent-list"), $("#client-tabs"), $("#client-count"), allClients.filter((x) => !archivedSet.has(x.id)), allClients.filter((x) => archivedSet.has(x.id)), { expanded: extAll, limit: RECENT_N, curId: view === "ext" ? extCur : "", esc, onChange: () => renderExt() });
   }

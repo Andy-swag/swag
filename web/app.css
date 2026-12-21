@@ -395,9 +395,14 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 }
 .client-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 5px;
   padding: 2px 10px 8px;
+}
+.ct-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .ct-pill {
   display: inline-flex;
