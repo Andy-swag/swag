@@ -25,6 +25,7 @@ type Ended struct {
 	Name    string    `json:"name,omitempty"`
 	Session string    `json:"session"`
 	Ended   time.Time `json:"ended"`
+	BySwag  bool      `json:"by_swag,omitempty"`
 }
 
 const maxEnded = 40
@@ -36,18 +37,18 @@ var history = struct {
 }{}
 
 func (s *Server) loadHistory() {
-	if history.loaded {
+	if history.loaded || s.sup == nil || s.sup.db == nil {
 		return
 	}
 	history.loaded = true
 	var raw string
-	if s.sup != nil && s.sup.db.QueryRow(`SELECT v FROM kv WHERE k='ended_sessions'`).Scan(&raw) == nil {
+	if s.sup.db.QueryRow(`SELECT v FROM kv WHERE k='ended_sessions'`).Scan(&raw) == nil {
 		json.Unmarshal([]byte(raw), &history.list)
 	}
 }
 
 func (s *Server) saveHistory() {
-	if s.sup == nil {
+	if s.sup == nil || s.sup.db == nil {
 		return
 	}
 	b, _ := json.Marshal(history.list)
@@ -158,8 +159,29 @@ func (s *Server) listHistory(w http.ResponseWriter, r *http.Request) {
 	s.loadHistory()
 	list := append([]*Ended{}, history.list...)
 	history.Unlock()
+	list = s.annotateSwagHistory(list)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Ended.After(list[j].Ended) })
 	writeJSON(w, 200, map[string]any{"sessions": list})
+}
+
+func (s *Server) annotateSwagHistory(list []*Ended) []*Ended {
+	if len(list) == 0 {
+		return list
+	}
+	workerBySession, workerNames := s.swagWorkerIndex()
+	out := make([]*Ended, len(list))
+	for i, h := range list {
+		if h == nil {
+			continue
+		}
+		cp := *h
+		sid := strings.TrimSpace(cp.Session)
+		if workerNames[cp.Name] || (sid != "" && workerBySession[sid] != "") || isSwagWorkspaceCwd(cp.Cwd) {
+			cp.BySwag = true
+		}
+		out[i] = &cp
+	}
+	return out
 }
 
 func (s *Server) deleteHistory(w http.ResponseWriter, r *http.Request) {

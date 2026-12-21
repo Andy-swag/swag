@@ -36,4 +36,16 @@ func TestAnnotateSwagExternal(t *testing.T) {
 	if orig[0].BySwag || orig[1].BySwag {
 		t.Fatalf("annotateSwagExternal mutated input slice in place")
 	}
+
+	hOrig := []*Ended{
+		{ID: "h1", Name: "sync-stage2", Session: "old-sess", Cwd: "/work/project"},
+		{ID: "h2", Name: "my-manual", Session: "manual-sess", Cwd: "/Users/alice/Projects"},
+	}
+	hGot := srv.annotateSwagHistory(hOrig)
+	if !hGot[0].BySwag || hGot[1].BySwag {
+		t.Fatalf("annotateSwagHistory mismatch: %+v %+v", hGot[0], hGot[1])
+	}
+	if hOrig[0].BySwag {
+		t.Fatalf("annotateSwagHistory mutated input slice in place")
+	}
 }

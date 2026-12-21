@@ -654,12 +654,9 @@ func isSwagWorkspaceCwd(cwd string) bool {
 	return strings.Contains(p, "/.swag/dream-work") || strings.Contains(p, "/.swag/router")
 }
 
-// annotateSwagExternal returns shallow copies of external sessions annotated
-// with BySwag / SwagWorker without mutating shared cached remote pointers.
-func (s *Server) annotateSwagExternal(all []*External) []*External {
-	if len(all) == 0 {
-		return all
-	}
+// swagWorkerIndex snapshots known Swag worker names and session IDs from both
+// state.Workers and persisted ended_sessions.
+func (s *Server) swagWorkerIndex() (map[string]string, map[string]bool) {
 	workerBySession := map[string]string{}
 	workerNames := map[string]bool{routerName: true}
 	if s.sup != nil {
@@ -676,14 +673,25 @@ func (s *Server) annotateSwagExternal(all []*External) []*External {
 		s.sup.mu.Unlock()
 	}
 	history.Lock()
+	s.loadHistory()
 	for _, h := range history.list {
-		if h.Session != "" && workerNames[h.Name] {
+		if h != nil && h.Session != "" && workerNames[h.Name] {
 			if _, exists := workerBySession[h.Session]; !exists {
 				workerBySession[h.Session] = h.Name
 			}
 		}
 	}
 	history.Unlock()
+	return workerBySession, workerNames
+}
+
+// annotateSwagExternal returns shallow copies of external sessions annotated
+// with BySwag / SwagWorker without mutating shared cached remote pointers.
+func (s *Server) annotateSwagExternal(all []*External) []*External {
+	if len(all) == 0 {
+		return all
+	}
+	workerBySession, _ := s.swagWorkerIndex()
 
 	out := make([]*External, len(all))
 	for i, e := range all {
