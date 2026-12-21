@@ -2677,9 +2677,9 @@ html[data-wp="1"] .md-code-wrap {
 .composer { min-width: 0; max-width: 100%; }
 @media (pointer: coarse) {
   /* Prevent iOS Safari from auto-zooming the viewport on focus (triggers when font-size < 16px). */
-  html, body { max-width: 100%; overflow-x: hidden; -webkit-text-size-adjust: 100%; }
+  body { -webkit-text-size-adjust: 100%; }
   .composer textarea,
-  .reply-custom-input,
+  .reply-custom-in,
   #login-token,
   #super-search-input {
     font-size: 16px;
@@ -2690,7 +2690,7 @@ html[data-wp="1"] .md-code-wrap {
   .thread { overflow-x: hidden; max-width: 100%; }
   .msg, .say, .say > *, .event { min-width: 0; max-width: 100%; }
   .cbar .chips { flex: 1 1 0; min-width: 0; }
-  .cbar .spacer { display: none; }
+  .cbar:has(.chips) .spacer { display: none; }
   /* Compact chrome while the mobile soft keyboard is open so the timeline stays readable. */
   :root[data-kbd="1"] .crew { display: none; }
   :root[data-kbd="1"] .d-head { min-height: 40px; padding: 4px 10px; }

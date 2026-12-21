@@ -1862,7 +1862,7 @@
   $("#super-thread").addEventListener("click", (ev) => {
     const ack = ev.target.closest(".reply-ack[data-ack]"), cus = ev.target.closest(".reply-custom-btn[data-custom-opt]");
     if (ack) { ev.preventDefault(); dismissPending(ack.dataset.ack); return; }
-    if (cus) { window.SwagChat?.toggleCustomReplyOpt?.(cus.closest(".reply-opts[data-entry]"), cus, sendReplyOpt); return; }
+    if (cus) { const grp = cus.closest(".reply-opts[data-entry]"), e = narrow() && chatEntries().find((x) => x.id === grp?.dataset.entry); if (e) { setReply(e); return; } window.SwagChat?.toggleCustomReplyOpt?.(grp, cus, sendReplyOpt); return; }
     const b = ev.target.closest(".reply-opt[data-opt]");
     if (b) sendReplyOpt(b.closest(".reply-opts[data-entry]"), b.dataset.opt);
   });
@@ -5714,9 +5714,10 @@
     const pinned = [...document.querySelectorAll(".viewer, #log, #screen")].filter((el) => el.offsetParent && el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_PX);
     root.setProperty("--vh", vh + "px");
     pinned.forEach((el) => { el.scrollTop = el.scrollHeight; });
-    root.setProperty("--vtop", (v ? Math.max(0, v.offsetTop) : 0) + "px");
     const typing = !!document.activeElement?.matches("textarea, input:not([type=checkbox],[type=radio],[type=file])");
     const kbd = !!(narrow() && ((v && innerHeight - v.height > 110) || (typing && matchMedia("(pointer: coarse)").matches)));
+    root.setProperty("--vtop", (kbd && v ? Math.max(0, v.offsetTop) : 0) + "px");
+    if (!kbd && (scrollY > 0 || (v && v.offsetTop > 0))) scrollTo(0, 0);
     document.documentElement.dataset.kbd = kbd ? "1" : "0";
   }
   window.visualViewport?.addEventListener("resize", setVH);
