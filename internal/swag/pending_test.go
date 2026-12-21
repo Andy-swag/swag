@@ -524,3 +524,36 @@ func TestPinPersistenceIdempotencyBeyondWindowAndCap(t *testing.T) {
 			snapCap.Pinned[0].ID, snapCap.Pinned[maxPinned-1].ID, tailWant[0], tailWant[maxPinned-1])
 	}
 }
+
+func TestPendingExternalSayDoesNotResolve(t *testing.T) {
+	sp, _, call := newPendingTestEnv(t)
+
+	optEntry, _ := sp.Reply(mainThread, "Pick one option below:", "", []string{"Option A", "Option B"})
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{optEntry.ID}) {
+		t.Fatalf("initial pending = %v, want [%s]", got, optEntry.ID)
+	}
+
+	// External bridge messages injected via /api/super/say with source metadata
+	// must NOT auto-resolve an unanswered --opt entry right above them.
+	for _, payload := range []map[string]any{
+		{"text": "forwarded chat 1", "source_label": "IM · Alice", "source_url": "im://chat/123"},
+		{"text": "forwarded chat 2", "source_label": "IM · Bob"},
+		{"text": "forwarded chat 3", "source_context": "[bridge-meta id=456]"},
+	} {
+		rec := call("POST", "/api/super/say", payload)
+		if rec.Code != 200 {
+			t.Fatalf("external say status = %d: %s", rec.Code, rec.Body.String())
+		}
+		if got := pendingIDs(t, call); !slices.Equal(got, []string{optEntry.ID}) {
+			t.Fatalf("external say %v wrongly cleared pending: got %v, want [%s]", payload, got, optEntry.ID)
+		}
+	}
+
+	// A genuine plain user reply (without source metadata) still resolves it.
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "Option A please"}); rec.Code != 200 {
+		t.Fatalf("plain say status = %d", rec.Code)
+	}
+	if got := pendingIDs(t, call); len(got) != 0 {
+		t.Fatalf("plain user reply did not resolve pending: got %v", got)
+	}
+}

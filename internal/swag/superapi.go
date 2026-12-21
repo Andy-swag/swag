@@ -248,7 +248,10 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	sp.mu.Lock()
 	re := sp.deckQuoteLocked(body.Re)
 	if dup := sp.dupRecentUserSayLocked(body.Text, re); dup != nil { sp.mu.Unlock(); writeJSON(w, 200, map[string]any{"entry": dup.ID, "deduped": true}); return }
-	e := sp.addEntryReLocked("user", mainThread, body.Text, "", "", re)
+	ref := strings.TrimSpace(body.SourceURL)
+	if ref == "" { ref = strings.TrimSpace(body.SourceLabel) }
+	if ref == "" && strings.TrimSpace(body.SourceContext) != "" { ref = "external" }
+	e := sp.addEntryReLocked("user", mainThread, body.Text, ref, "", re)
 	text := appendSaySourceContext(body.Text, body.SourceLabel, body.SourceURL, body.SourceContext)
 	if re != nil { // which of your messages they mean: Swag need not guess
 		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text + sp.handleApprovalPickLocked(re, body.Text)

@@ -1396,7 +1396,8 @@
           const next = allEntries[j];
           if (next.role === "user") {
             const reId = next.re?.entry || "";
-            if (reId === id || (!reId && !otherDeck)) return false;
+            const ext = !!(next.ref || (!reId && (next.re?.text || next.re?.who)));
+            if (reId === id || (!reId && !otherDeck && !ext)) return false;
           } else if (next.role === "swag") {
             otherDeck = true;
           }
