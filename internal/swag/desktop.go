@@ -38,7 +38,7 @@ import (
 
 const (
 	desktopWindow = 7 * 24 * time.Hour
-	desktopMax    = 20 // per app
+	desktopMax    = 100 // per app; keep enough headroom so Swag workers don't crowd out recent manual chats
 )
 
 const (

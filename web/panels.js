@@ -1996,12 +1996,9 @@
       if (saved === "mine" || saved === "swag" || saved === "all") origin = saved;
     } catch {}
     const matchOrigin = (x) => origin === "mine" ? !x.bySwag : origin === "swag" ? !!x.bySwag : true;
-    const mineCount = items.filter((x) => !x.bySwag).length;
-    const swagCount = items.length - mineCount;
-    const originItems = items.filter(matchOrigin);
 
     const machines = new Map();
-    for (const x of originItems) {
+    for (const x of items) {
       const k = x.machine || "local";
       const cur = machines.get(k) || { id: k, label: x.mLabel || k, n: 0, live: 0 };
       cur.n++;
@@ -2012,51 +2009,107 @@
     try { filter = localStorage.getItem("swag.clientMachine") || ""; } catch {}
     if (filter && !machines.has(filter)) filter = "";
 
+    const mList = [...machines.values()].sort((a, b) => (b.n - a.n) || a.label.localeCompare(b.label));
+    const machineItems = filter ? items.filter((x) => (x.machine || "local") === filter) : items;
+    const mineCount = machineItems.filter((x) => !x.bySwag).length;
+    const swagCount = machineItems.length - mineCount;
+    const anySwag = items.some((x) => x.bySwag);
+
+    const pickerEl = groupEl.querySelector("#client-machine");
+    if (pickerEl) {
+      if (!pickerEl._bound) {
+        pickerEl._bound = true;
+        pickerEl.addEventListener("click", (ev) => {
+          const trig = ev.target.closest("[data-cm-toggle]");
+          if (trig) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            pickerEl._open = !pickerEl._open;
+            pickerEl.classList.toggle("open", !!pickerEl._open);
+            trig.setAttribute("aria-expanded", pickerEl._open ? "true" : "false");
+            return;
+          }
+          const opt = ev.target.closest("[data-cm-filter]");
+          if (!opt) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const v = opt.dataset.cmFilter || "";
+          pickerEl._open = false;
+          pickerEl.classList.remove("open");
+          try { localStorage.setItem("swag.clientMachine", v); } catch {}
+          pickerEl._onChange?.();
+        });
+        document.addEventListener("click", (ev) => {
+          if (!pickerEl._open || pickerEl.contains(ev.target)) return;
+          pickerEl._open = false;
+          pickerEl.classList.remove("open");
+          pickerEl.querySelector("[data-cm-toggle]")?.setAttribute("aria-expanded", "false");
+        });
+        document.addEventListener("keydown", (ev) => {
+          if (ev.key !== "Escape" || !pickerEl._open) return;
+          pickerEl._open = false;
+          pickerEl.classList.remove("open");
+          pickerEl.querySelector("[data-cm-toggle]")?.setAttribute("aria-expanded", "false");
+        });
+      }
+      pickerEl._onChange = opts.onChange;
+      const showPicker = mList.length >= 2;
+      pickerEl.hidden = !showPicker;
+      if (showPicker) {
+        const curM = filter ? machines.get(filter) : null;
+        const btnLabel = curM ? curM.label : "全部机器";
+        const chev = `<svg class="ct-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+        const optRow = (val, label, count, liveN, selected) =>
+          `<button type="button" class="ct-mopt${selected ? " on" : ""}" role="option" aria-selected="${selected}" data-cm-filter="${esc(val)}">`
+          + `<span class="ct-mchk">${selected ? "✓" : ""}</span>`
+          + `<span class="ct-mname">${esc(label)}</span>`
+          + (liveN > 0 ? `<i class="ct-mdot" title="${liveN} 在线"></i>` : "")
+          + `<span class="ct-mcnt">${count}</span>`
+          + `</button>`;
+        const sig = `${filter}|${items.length}|${mList.map((m) => `${m.id}:${m.n}:${m.live}`).join(",")}`;
+        if (pickerEl._sig !== sig) {
+          pickerEl._sig = sig;
+          pickerEl.innerHTML =
+            `<button type="button" class="ct-mbtn${filter ? " active" : ""}" data-cm-toggle aria-haspopup="listbox" aria-expanded="${pickerEl._open ? "true" : "false"}" title="按机器筛选对话">`
+            + `<span class="ct-mlabel">${esc(btnLabel)}</span>${chev}</button>`
+            + `<div class="ct-mmenu" role="listbox" aria-label="按机器筛选">`
+            + optRow("", "全部机器", items.length, items.filter((x) => x.live).length, !filter)
+            + mList.map((m) => optRow(m.id, m.label, m.n, m.live, filter === m.id)).join("")
+            + `</div>`;
+        }
+        pickerEl.classList.toggle("open", !!pickerEl._open);
+      } else {
+        pickerEl._open = false;
+        pickerEl.classList.remove("open");
+      }
+    }
+
     if (tabsEl) {
       if (!tabsEl._bound) {
         tabsEl._bound = true;
         tabsEl.addEventListener("click", (ev) => {
           const obtn = ev.target.closest("[data-co-filter]");
-          if (obtn) {
-            ev.preventDefault();
-            const v = obtn.dataset.coFilter || "all";
-            try { localStorage.setItem("swag.clientOrigin", v); } catch {}
-            tabsEl._onChange?.();
-            return;
-          }
-          const btn = ev.target.closest("[data-cm-filter]");
-          if (!btn) return;
+          if (!obtn) return;
           ev.preventDefault();
-          const v = btn.dataset.cmFilter || "";
-          try { localStorage.setItem("swag.clientMachine", v); } catch {}
+          const v = obtn.dataset.coFilter || "all";
+          try { localStorage.setItem("swag.clientOrigin", v); } catch {}
           tabsEl._onChange?.();
         });
       }
       tabsEl._onChange = opts.onChange;
-      const mList = [...machines.values()];
-      const showOrigin = swagCount > 0 || origin !== "all";
-      tabsEl.hidden = !showOrigin && mList.length < 2;
-      const rows = [];
+      const showOrigin = anySwag || origin !== "all";
+      tabsEl.hidden = !showOrigin;
       if (showOrigin) {
-        rows.push(
-          `<div class="ct-row ct-origin" role="tablist" aria-label="按来源筛选">`
-          + `<button type="button" class="ct-pill${origin === "all" ? " on" : ""}" data-co-filter="all" title="显示全部对话">全部 <span>${items.length}</span></button>`
-          + `<button type="button" class="ct-pill${origin === "mine" ? " on" : ""}" data-co-filter="mine" title="仅显示你在客户端打开的对话">客户端自开 <span>${mineCount}</span></button>`
-          + `<button type="button" class="ct-pill${origin === "swag" ? " on" : ""}" data-co-filter="swag" title="仅显示由 Swag 触发的对话">Swag 触发 <span>${swagCount}</span></button>`
-          + `</div>`
-        );
+        tabsEl.innerHTML =
+          `<div class="ct-seg" role="tablist" aria-label="按来源筛选">`
+          + `<button type="button" class="ct-seg-btn${origin === "all" ? " on" : ""}" role="tab" aria-selected="${origin === "all"}" data-co-filter="all" title="显示全部最近对话">全部 <span>${machineItems.length}</span></button>`
+          + `<button type="button" class="ct-seg-btn${origin === "mine" ? " on" : ""}" role="tab" aria-selected="${origin === "mine"}" data-co-filter="mine" title="仅显示你在客户端中打开的对话">我的 <span>${mineCount}</span></button>`
+          + `<button type="button" class="ct-seg-btn${origin === "swag" ? " on" : ""}" role="tab" aria-selected="${origin === "swag"}" data-co-filter="swag" title="仅显示由 Swag 自动触发的对话">Swag <span>${swagCount}</span></button>`
+          + `</div>`;
       }
-      if (mList.length >= 2 || (!showOrigin && mList.length >= 1)) {
-        const pills = [
-          `<button type="button" class="ct-pill${!filter ? " on" : ""}" data-cm-filter="" title="显示所有机器上的对话">全部机器 <span>${originItems.length}</span></button>`,
-          ...mList.map((m) => `<button type="button" class="ct-pill${filter === m.id ? " on" : ""}" data-cm-filter="${esc(m.id)}" title="只看 ${esc(m.label)} 上的对话">${esc(m.label)} <span>${m.n}</span></button>`),
-        ];
-        rows.push(`<div class="ct-row ct-machines">${pills.join("")}</div>`);
-      }
-      tabsEl.innerHTML = rows.join("");
     }
 
-    const filtered = filter ? originItems.filter((x) => (x.machine || "local") === filter) : originItems;
+    const filtered = machineItems.filter(matchOrigin);
     if (countEl) {
       const liveN = filtered.filter((x) => x.live).length;
       countEl.textContent = liveN ? `${liveN} 在线` : (filtered.length || "");
@@ -2067,7 +2120,7 @@
     const archFiltered = archived.filter(matchOrigin).filter((x) => !filter || (x.machine || "local") === filter);
     listEl.innerHTML = (shown.length
       ? shown.map((x) => x.html).join("")
-      : `<li class="empty-hint">${origin === "mine" ? "暂无客户端自开对话" : origin === "swag" ? "暂无 Swag 触发对话" : "暂无对话"}</li>`)
+      : `<li class="empty-hint">${origin === "mine" ? "暂无手动打开的对话" : origin === "swag" ? "暂无 Swag 触发的对话" : "暂无对话"}</li>`)
       + (filtered.length > limit ? `<li><button type="button" class="more-row" data-act="ext-more">${expanded ? "收起" : `还有 ${filtered.length - limit} 个`}</button></li>` : "")
       + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : "");
   }
