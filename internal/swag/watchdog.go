@@ -629,7 +629,29 @@ func (sp *Super) checkEmptyPromiseLocked(asked time.Time, reply *Entry) bool {
 	return true
 }
 
-var codexToolCallRe = regexp.MustCompile(`^(?:Ran|Called|Edited|Read|Explored|Searched|Updated|Waited|Listed|Created|Deleted|Patched|Wrote)\s+`)
+var (
+	codexToolCallRe = regexp.MustCompile(`^(?:Ran|Called|Edited|Read|Explored|Searched|Updated|Waited|Listed|Created|Deleted|Patched|Wrote|Checked)\s+`)
+	agyBgRunningRe  = regexp.MustCompile(`^●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b`)
+	agySpinnerRe    = regexp.MustCompile(`^[⣾⣽⣻⢿⡿⣟⣯⣷⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*(?:Running|Generating|Thinking|Waiting)\b`)
+)
+
+func terminalStillRunning(lines []string, start int) bool {
+	for i := start; i < len(lines); i++ {
+		l := strings.TrimSpace(stripANSI(lines[i]))
+		if l == "" {
+			continue
+		}
+		if strings.HasPrefix(l, "○ Running") ||
+			strings.Contains(l, "Running command...") ||
+			strings.Contains(l, "Generating...") ||
+			strings.Contains(l, "esc to cancel") ||
+			agyBgRunningRe.MatchString(l) ||
+			agySpinnerRe.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
 
 func extractTerminalAssistantReply(lines []string, start int) string {
 	var out []string
@@ -637,16 +659,21 @@ func extractTerminalAssistantReply(lines []string, start int) string {
 	for i := start; i < len(lines); i++ {
 		l := strings.TrimSpace(stripANSI(lines[i]))
 		if l == "" {
+			inToolBlock = false
 			continue
 		}
-		if strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›" || strings.HasPrefix(l, "← ") || strings.HasPrefix(l, "GPT-") || strings.HasPrefix(l, "─") {
-			if len(out) > 0 && (strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›") {
+		if strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›" || strings.HasPrefix(l, "> ") || l == ">" || strings.HasPrefix(l, "← ") || strings.HasPrefix(l, "GPT-") || strings.HasPrefix(l, "─") || strings.HasPrefix(l, "? for shortcuts") || strings.Contains(l, "esc to cancel") {
+			if len(out) > 0 && (strings.HasPrefix(l, "Worked for ") || strings.HasPrefix(l, "› ") || l == "›" || strings.HasPrefix(l, "> ") || l == ">" || strings.HasPrefix(l, "? for shortcuts")) {
 				break
 			}
 			inToolBlock = false
 			continue
 		}
-		if strings.Contains(l, "Reply with swag reply") || strings.HasPrefix(l, "target ≤") || strings.Contains(l, "longer is fine for detailed reports") || strings.Contains(l, "(^t to view transcript)") {
+		if strings.Contains(l, "Reply with swag reply") || strings.Contains(l, "Reply with `swag reply`") || strings.HasPrefix(l, "target ≤") || strings.Contains(l, "longer is fine for detailed reports") || strings.Contains(l, "(^t to view transcript)") || strings.Contains(l, "(ctrl+o to expand)") {
+			continue
+		}
+		if strings.HasPrefix(l, "○ Thought for ") || strings.HasPrefix(l, "○ Running") || strings.HasPrefix(l, "● ") || agySpinnerRe.MatchString(l) {
+			inToolBlock = true
 			continue
 		}
 		if strings.HasPrefix(l, "└") || strings.HasPrefix(l, "│") || strings.HasPrefix(l, "┌") {
@@ -678,6 +705,9 @@ func extractTerminalAssistantReply(lines []string, start int) string {
 // `swag reply`) and dispatched no worker, preventing infinite silence in chat.
 func (sp *Super) surfaceSilentRouterReplyLocked(asked time.Time, lines []string, start int) bool {
 	if sp.hasWorkingOrFreshActionLocked(asked) {
+		return false
+	}
+	if terminalStillRunning(lines, start) {
 		return false
 	}
 	var hasHumanChat bool

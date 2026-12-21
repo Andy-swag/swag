@@ -781,6 +781,48 @@ func TestWatchdogCatchesEmptyPromiseRefusalAndOrphanTasks(t *testing.T) {
 			nudged, len(sp.st.Entries), beforeEntries, len(sp.st.Triggers), beforeTrigs)
 	}
 
+	// 2f-2. Antigravity CLI background running command / Thought preview must NOT be surfaced
+	// as a terminal reply nor trigger a false silent-turn nudge while still executing.
+	agyRunningLines := []string{
+		"  Reply with `swag reply` (use structured Markdown — bold conclusion;",
+		"  target ≤1000 characters for routine updates, longer is fine for detailed reports).",
+		"",
+		"○ Thought for 8.8s (Target chat identified. Executing dispatch command...)",
+		"○ Running (notify-cli send --target room-1) (ctrl+o to expand)",
+		"",
+		"  正在本机执行发送命令并等待收口验真。",
+		">",
+		"● [13:21:16] notify-cli send --target room-1 running",
+		"? for shortcuts   auto · Gemini Neon · medium",
+	}
+	if !terminalStillRunning(agyRunningLines, 1) {
+		t.Fatalf("expected Antigravity running background command to be detected as still running")
+	}
+	beforeEntries = len(sp.st.Entries)
+	beforeTrigs = len(sp.st.Triggers)
+	sp.mu.Lock()
+	surfacedRunning := sp.surfaceSilentRouterReplyLocked(askedAt, agyRunningLines, 1)
+	sp.mu.Unlock()
+	if surfacedRunning || len(sp.st.Entries) != beforeEntries || len(sp.st.Triggers) != beforeTrigs {
+		t.Fatalf("still-running Antigravity turn must neither surface nor nudge: surfaced=%v entries=%d/%d trigs=%d/%d",
+			surfacedRunning, len(sp.st.Entries), beforeEntries, len(sp.st.Triggers), beforeTrigs)
+	}
+
+	// 2f-3. Finished Antigravity turn with only Thought + tool calls yields empty reply (never leaks Thought).
+	agyThoughtOnly := []string{
+		"  Reply with `swag reply` (use structured Markdown).",
+		"",
+		"○ Thought for 4.2s (Checking status before answering",
+		"  more internal reasoning wrapped across lines)",
+		"● Ran (swag show t123) (ctrl+o to expand)",
+		"────────────────────────────────",
+		">",
+		"? for shortcuts   auto · Gemini Neon · medium",
+	}
+	if got := extractTerminalAssistantReply(agyThoughtOnly, 1); got != "" {
+		t.Fatalf("expected Antigravity Thought/tool-only screen to yield empty reply, got %q", got)
+	}
+
 	// 2g. External ACP plugin screen status detection prevents 1s false-exit kills.
 	if st, rdy := acpBridgeScreenStatus("Starting bridge...\n", false); st != "starting" || rdy {
 		t.Fatalf("expected starting/false, got %s/%v", st, rdy)
