@@ -115,6 +115,7 @@ func applyDirMirror(root string, files map[string]string, prune bool) error {
 func (s *Server) nodeRoutesExtra(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/node/memory-mirror", s.nodeReceiveMemoryMirror)
 	mux.HandleFunc("POST /api/node/dream-push", s.nodeDreamPush)
+	mux.HandleFunc("POST /api/node/router-doc", s.nodeRouterDoc)
 	mux.HandleFunc("GET /api/node/dream-pull", s.nodeDreamPull)
 	mux.HandleFunc("GET /api/node/dream-external", s.nodeDreamExternal)
 	mux.HandleFunc("GET /api/node/lark-status", s.nodeLarkStatus)
@@ -163,19 +164,49 @@ func (s *Server) nodeDreamPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.RouterMD != "" {
-		_ = os.WriteFile(filepath.Join(work, "ROUTER.md"), []byte(body.RouterMD), 0o600)
+		writeRouterDocFiles(work, body.RouterMD)
 	}
 	if body.InputMD != "" {
 		_ = os.WriteFile(filepath.Join(work, "dream", "input.md"), []byte(body.InputMD), 0o600)
 	}
-	if err := applyDirMirror(filepath.Join(work, "memory"), body.Memory, true); err != nil {
+	if body.Memory != nil {
+		if err := applyDirMirror(filepath.Join(work, "memory"), body.Memory, true); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+	if body.Dreams != nil {
+		if err := applyDirMirror(filepath.Join(work, "dreams"), body.Dreams, false); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "dir": work})
+}
+
+func writeRouterDocFiles(dir, doc string) {
+	for _, name := range []string{"ROUTER.md", "CLAUDE.md", "AGENTS.md", "GEMINI.md"} {
+		_ = os.WriteFile(filepath.Join(dir, name), []byte(doc), 0o600)
+	}
+}
+
+func (s *Server) nodeRouterDoc(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RouterMD string `json:"router_md"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.RouterMD) == "" {
+		writeJSON(w, 400, map[string]any{"error": "missing router_md"})
+		return
+	}
+	work := filepath.Join(swagDir(), dreamWorkSubdir)
+	if err := os.MkdirAll(work, 0o700); err != nil {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	if err := applyDirMirror(filepath.Join(work, "dreams"), body.Dreams, false); err != nil {
-		writeJSON(w, 500, map[string]any{"error": err.Error()})
-		return
-	}
+	writeRouterDocFiles(work, body.RouterMD)
 	writeJSON(w, 200, map[string]any{"ok": true, "dir": work})
 }
 
@@ -529,6 +560,43 @@ func (sp *Super) syncMemoryMirrors(ctx context.Context, pullFirst bool) map[stri
 	}
 	wg.Wait()
 	return results
+}
+
+func (sp *Super) notifyRouterDocChanged(doc []byte) {
+	sp.mu.Lock()
+	want := strings.TrimSpace(sp.st.Settings.RouterMachine)
+	sp.mu.Unlock()
+	queue := func() {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		if t := sp.rereadTrig; t != nil && t.Status == "queued" {
+			return
+		}
+		sp.rereadTrig = sp.ingestLocked("system", mainThread, "swag", "ROUTER.md changed (a new Swag build or new settings). Re-read ROUTER.md and memory/instructions.md now and work by them from here on. Nothing to tell the human.", "", "", "")
+	}
+	if want == "" || want == "hub" || sp.s == nil {
+		queue()
+		return
+	}
+	docCopy := string(doc)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for i := 0; i < 8; i++ {
+			if m := onlineMachineByName(sp.s, want); m != nil && m.ID != "" {
+				reqCtx, reqCancel := context.WithTimeout(ctx, 8*time.Second)
+				err := sp.s.nodeJSON(reqCtx, m.ID, "POST", "/api/node/router-doc", map[string]any{"router_md": docCopy}, nil)
+				reqCancel()
+				if err == nil {
+					break
+				}
+			}
+			if sleepCtx(ctx, 2*time.Second) != nil {
+				break
+			}
+		}
+		queue()
+	}()
 }
 
 func (sp *Super) pushDreamWork(ctx context.Context, machineID string) (string, error) {

@@ -918,12 +918,7 @@ func (sp *Super) routerDocChanged(dir string, doc []byte) {
 		return // no session has read it yet, or nothing changed
 	}
 	os.WriteFile(filepath.Join(dir, routerReadFile), doc, 0o600)
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	if t := sp.rereadTrig; t != nil && t.Status == "queued" {
-		return // already asked
-	}
-	sp.rereadTrig = sp.ingestLocked("system", mainThread, "swag", "ROUTER.md changed (a new Swag build or new settings). Re-read it now and work by it from here on. Nothing to tell the human.", "", "", "")
+	sp.notifyRouterDocChanged(doc)
 }
 
 // routerReadsFresh: a new session is starting and reads ROUTER.md as it is.
