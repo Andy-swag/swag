@@ -182,9 +182,10 @@ func (sp *Super) checkHandover(ctx context.Context, live map[string]liveAgent, q
 		return
 	}
 	// Only between conversations: nothing queued, the last batch answered, and
-	// not right after a (re)start.
+	// not right after a (re)start. Antigravity does not expose a.Session via
+	// herdr, so allow handover for agy as long as context usage was read.
 	reason := routerRotateReason(kind, u, at, idleFor)
-	if at <= 0 || paused || !idle || queued || !asked.IsZero() || reason == "" || time.Since(launched) < 5*time.Minute || a.Session == "" {
+	if at <= 0 || paused || !idle || queued || !asked.IsZero() || reason == "" || time.Since(launched) < 5*time.Minute || (a.Session == "" && kind != "agy") {
 		return
 	}
 	prompt := fmt.Sprintf(`[swag] Handover. Your context window is %d%% full (%dK tokens), so Swag will restart you in a fresh session as soon as you finish this. Nothing from this conversation carries over except memory/ (layout in ROUTER.md), so bring it up to date now:
