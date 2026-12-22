@@ -91,8 +91,9 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 	type cand struct {
 		path string
 		born time.Time
+		mod  time.Time
 	}
-	var cs []cand
+	var cs, recent []cand
 	for _, f := range files {
 		if _, taken := claimed.m[f]; taken {
 			continue
@@ -116,13 +117,25 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 		if bt := birthTime(di); !bt.IsZero() {
 			born = bt
 		}
-		if born.Before(since.Add(-10 * time.Second)) {
-			continue
+		mod := di.ModTime()
+		if fi, err := os.Stat(f); err == nil {
+			mod = fi.ModTime()
 		}
-		cs = append(cs, cand{f, born})
+		if !born.Before(since.Add(-10 * time.Second)) {
+			cs = append(cs, cand{f, born, mod})
+		} else if !known && time.Since(mod) <= 48*time.Hour {
+			recent = append(recent, cand{f, born, mod})
+		}
 	}
 	if len(cs) == 0 {
-		return ""
+		if len(recent) == 0 {
+			return ""
+		}
+		// After a node restart, the pane's launch time is unknown; pick the
+		// most recently active conversation in this workspace.
+		sort.Slice(recent, func(i, j int) bool { return recent[i].mod.After(recent[j].mod) })
+		claimed.m[recent[0].path] = pane
+		return recent[0].path
 	}
 	// The earliest conversation after the start is the one the agent opened.
 	sort.Slice(cs, func(i, j int) bool { return cs[i].born.Before(cs[j].born) })
