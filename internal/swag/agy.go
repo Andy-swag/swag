@@ -131,11 +131,17 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 		if len(recent) == 0 {
 			return ""
 		}
-		// After a node restart, the pane's launch time is unknown; pick the
-		// most recently active conversation in this workspace.
 		sort.Slice(recent, func(i, j int) bool { return recent[i].mod.After(recent[j].mod) })
 		claimed.m[recent[0].path] = pane
 		return recent[0].path
+	}
+	if !known {
+		// Launch time is unknown (e.g. pane started via remote Hub or before node
+		// restart); pick the most recently active conversation in this workspace
+		// rather than the earliest stale one from the 6h fallback window.
+		sort.Slice(cs, func(i, j int) bool { return cs[i].mod.After(cs[j].mod) })
+		claimed.m[cs[0].path] = pane
+		return cs[0].path
 	}
 	// The earliest conversation after the start is the one the agent opened.
 	sort.Slice(cs, func(i, j int) bool { return cs[i].born.Before(cs[j].born) })
