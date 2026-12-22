@@ -144,13 +144,67 @@ func attachLarkCardMessageID(cid, msgID string) {
 	if cid == "" || msgID == "" {
 		return
 	}
+	var pendingPatch string
 	larkCardStateMu.Lock()
 	ensureLarkCardsLoadedLocked()
 	if st := larkCardStates[cid]; st != nil {
 		st.MessageID = msgID
+		if len(st.Answered) > 0 {
+			ansCopy := make(map[string]string, len(st.Answered))
+			for k, v := range st.Answered {
+				ansCopy[k] = v
+			}
+			pendingPatch = renderLarkCard(wireToNotices(st.Notices), st.Link, st.ID, ansCopy)
+		}
 		saveLarkCardsLocked()
 	}
 	larkCardStateMu.Unlock()
+	if pendingPatch != "" {
+		if bin, _, _, problem := lark.get(false); problem == "" && bin != "" {
+			_ = patchLarkCardMessage(context.Background(), bin, msgID, pendingPatch)
+		}
+	}
+}
+
+func larkCardAlreadyAnswered(cid, re string) (prevAns, cardJSON string, ok bool) {
+	if cid == "" && re == "" {
+		return "", "", false
+	}
+	larkCardStateMu.Lock()
+	defer larkCardStateMu.Unlock()
+	ensureLarkCardsLoadedLocked()
+	if cid == "" && re != "" {
+		cid = larkCardByRe[re]
+	}
+	st := larkCardStates[cid]
+	if st == nil || len(st.Answered) == 0 {
+		return "", "", false
+	}
+	ns := wireToNotices(st.Notices)
+	key := ""
+	if strings.HasPrefix(re, "blocked:") {
+		wantRef := strings.TrimPrefix(re, "blocked:")
+		for i, n := range ns {
+			if n.tone == "blocked" && n.ref == wantRef {
+				key = larkNoticeKey(n, i)
+				break
+			}
+		}
+	} else if re != "" {
+		key = re
+	}
+	if key == "" {
+		return "", "", false
+	}
+	prev := st.Answered[key]
+	if prev == "" {
+		return "", "", false
+	}
+	ansCopy := make(map[string]string, len(st.Answered))
+	for k, v := range st.Answered {
+		ansCopy[k] = v
+	}
+	return prev, renderLarkCard(ns, st.Link, st.ID, ansCopy), true
 }
 
 func markLarkCardAnswered(cid, re, opt string) (string, bool) {
@@ -545,6 +599,13 @@ func (s *Server) handleLarkCardEvent(ctx context.Context, bin, hubBase, raw stri
 	larkCardSeenMu.Unlock()
 
 	if act.Re != "" {
+		if prev, cardJSON, already := larkCardAlreadyAnswered(act.CardID, act.Re); already {
+			log.Printf("lark card callback skipped duplicate for %s (already answered: %s)", act.Re, clip(prev, 40))
+			if act.Token != "" && cardJSON != "" {
+				s.updateLarkCardRaw(ctx, bin, act.Token, json.RawMessage(cardJSON))
+			}
+			return
+		}
 		larkCardStateMu.Lock()
 		larkCardInFlight[act.Re]++
 		larkCardStateMu.Unlock()
@@ -621,8 +682,15 @@ func (s *Server) updateLarkCardConfirmed(ctx context.Context, bin string, act la
 		})
 		cardRaw = json.RawMessage(b)
 	}
+	s.updateLarkCardRaw(ctx, bin, act.Token, cardRaw)
+}
+
+func (s *Server) updateLarkCardRaw(ctx context.Context, bin, token string, cardRaw json.RawMessage) {
+	if bin == "" || token == "" || len(cardRaw) == 0 {
+		return
+	}
 	payload, _ := json.Marshal(map[string]any{
-		"token": act.Token,
+		"token": token,
 		"card":  cardRaw,
 	})
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)

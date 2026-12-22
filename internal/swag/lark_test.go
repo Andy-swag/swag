@@ -371,3 +371,56 @@ func TestSendNotificationsDropsResolvedBufferedOptions(t *testing.T) {
 		t.Fatalf("resolved buffered option notice must not be sent to Lark")
 	}
 }
+
+func TestAttachLarkCardMessageIDPatchesEarlyResolveAndDedupesCallback(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	prevCB := larkCallbackActive.Swap(true)
+	t.Cleanup(func() { larkCallbackActive.Store(prevCB) })
+	larkCardStateMu.Lock()
+	larkCardLoaded = false
+	larkCardStates = map[string]*larkCardState{}
+	larkCardByRe = map[string]string{}
+	larkCardStateMu.Unlock()
+	larkCardSeenMu.Lock()
+	larkCardSeen = map[string]time.Time{}
+	larkCardSeenMu.Unlock()
+
+	sentLog := fakeLark(t)
+	_, cid := larkCardWithID([]notice{{
+		text:    "是否立即发布 v60？",
+		entryID: "e9201",
+		options: []string{"立即发布", "暂缓"},
+	}}, "http://hub:7788/#/swag")
+
+	// User answered on Web UI 1s later while lark-cli send was still in flight (MessageID empty).
+	if n := larkResolveCards(t.Context(), []string{"e9201"}, "已在 Swag 回复：立即发布"); n != 0 {
+		t.Fatalf("expected 0 immediate patches before MessageID arrives, got %d", n)
+	}
+
+	// Send finishes and attaches MessageID -> must immediately patch the card to green!
+	attachLarkCardMessageID(cid, "om_early_race_9201")
+	b, err := os.ReadFile(sentLog)
+	if err != nil {
+		t.Fatalf("expected early-resolve patch call, got read err: %v", err)
+	}
+	got := string(b)
+	for _, want := range []string{"--message-id\nom_early_race_9201", "已在 Swag 回复：立即发布", `\"template\":\"green\"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("early-resolve patch missing %q:\n%s", want, got)
+		}
+	}
+
+	// A delayed Feishu callback for the already-answered e9201 must NOT forward to Hub,
+	// and should only refresh the stale card token with the prior confirmation.
+	rawEvent := `{"event_id":"ev_dup_9201","token":"tok_dup_9201","action_tag":"button","action_value":"{\"cid\":\"` + cid + `\",\"re\":\"e9201\",\"opt\":\"立即发布\"}"}`
+	var srv Server
+	srv.node = true
+	srv.handleLarkCardEvent(t.Context(), "lark-cli", "http://127.0.0.1:1", rawEvent)
+	b2, err := os.ReadFile(sentLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b2), "tok_dup_9201") || !strings.Contains(string(b2), "已在 Swag 回复：立即发布") {
+		t.Fatalf("expected duplicate callback to refresh card with prior answer:\n%s", string(b2))
+	}
+}
