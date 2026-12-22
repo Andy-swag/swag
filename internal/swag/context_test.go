@@ -1,6 +1,9 @@
 package swag
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +27,37 @@ func TestContextUsage(t *testing.T) {
 `), 0o600)
 	if u := contextUsage(cx, "codex", 0); u.Used != 21619 || u.Window != 475000 || u.Pct() != 4 {
 		t.Fatalf("codex: %+v", u)
+	}
+}
+
+func TestNodeContextUsageEndpoint(t *testing.T) {
+	home := t.TempDir()
+	projDir := filepath.Join(home, ".claude", "projects", "test")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cl := filepath.Join(projDir, "sess-remote-1.jsonl")
+	if err := os.WriteFile(cl, []byte(`{"type":"assistant","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":139000,"cache_creation_input_tokens":0,"output_tokens":500}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{home: home}
+	mux := http.NewServeMux()
+	srv.nodeRoutesExtra(mux)
+	req := httptest.NewRequest("GET", "/api/node/context-usage?kind=claude&session=sess-remote-1&window=200000", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Used   int `json:"used"`
+		Window int `json:"window"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Used != 140500 || got.Window != 200000 {
+		t.Fatalf("got %+v, want used=140500 window=200000", got)
 	}
 }
 

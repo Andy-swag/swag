@@ -145,7 +145,9 @@ func (sp *Super) checkHandover(ctx context.Context, live map[string]liveAgent, q
 	}
 	var u ctxUsage
 	if a.Session != "" || kind == "agy" {
-		if path, format := sp.s.findTranscript(kind, "id", a.Session, a.Pane, sp.routerDir()); path != "" {
+		if rawPane, machine, remote := strings.Cut(a.Pane, "@"); remote && machine != "" {
+			u = sp.s.remoteContextUsage(ctx, machine, kind, a.Session, rawPane, "", window)
+		} else if path, format := sp.s.findTranscript(kind, "id", a.Session, a.Pane, sp.routerDir()); path != "" {
 			u = contextUsage(path, format, window)
 		}
 	}

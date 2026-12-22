@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,6 +124,7 @@ func (s *Server) nodeRoutesExtra(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/node/lark-resolve", s.nodeLarkResolve)
 	mux.HandleFunc("GET /api/node/usage", s.nodeUsage)
 	mux.HandleFunc("GET /api/node/quota", s.nodeQuota)
+	mux.HandleFunc("GET /api/node/context-usage", s.nodeContextUsage)
 	mux.HandleFunc("GET /api/node/router-memory", s.nodeRouterMemoryGet)
 	mux.HandleFunc("POST /api/node/router-memory", s.nodeRouterMemorySave)
 }
@@ -389,6 +391,55 @@ func (s *Server) nodeLarkResolve(w http.ResponseWriter, r *http.Request) {
 	}
 	n := larkResolveCards(r.Context(), body.Keys, body.Label)
 	writeJSON(w, 200, map[string]any{"ok": true, "updated": n})
+}
+
+func (s *Server) nodeContextUsage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind := strings.TrimSpace(q.Get("kind"))
+	session := strings.TrimSpace(q.Get("session"))
+	pane := strings.TrimSpace(q.Get("pane"))
+	cwd := strings.TrimSpace(q.Get("cwd"))
+	if cwd == "" {
+		cwd = filepath.Dir(nodeRouterMemDir())
+	}
+	win, _ := strconv.Atoi(strings.TrimSpace(q.Get("window")))
+	var u ctxUsage
+	if kind != "" && (session != "" || kind == "agy") {
+		if path, format := s.findTranscript(kind, "id", session, pane, cwd); path != "" {
+			u = contextUsage(path, format, win)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"used": u.Used, "window": u.Window})
+}
+
+func (s *Server) remoteContextUsage(ctx context.Context, machineID, kind, session, rawPane, cwd string, window int) ctxUsage {
+	if s == nil || machineID == "" || kind == "" {
+		return ctxUsage{}
+	}
+	q := url.Values{}
+	q.Set("kind", kind)
+	if session != "" {
+		q.Set("session", session)
+	}
+	if rawPane != "" {
+		q.Set("pane", rawPane)
+	}
+	if cwd != "" {
+		q.Set("cwd", cwd)
+	}
+	if window > 0 {
+		q.Set("window", strconv.Itoa(window))
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var res struct {
+		Used   int `json:"used"`
+		Window int `json:"window"`
+	}
+	if err := s.nodeJSON(cctx, machineID, "GET", "/api/node/context-usage?"+q.Encode(), nil, &res); err != nil {
+		return ctxUsage{}
+	}
+	return ctxUsage{Used: res.Used, Window: res.Window}
 }
 
 // ---------------------------------------------------------------- hub helpers
