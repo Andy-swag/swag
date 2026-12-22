@@ -399,6 +399,16 @@ func (s *Server) nodeContextUsage(w http.ResponseWriter, r *http.Request) {
 	session := strings.TrimSpace(q.Get("session"))
 	pane := strings.TrimSpace(q.Get("pane"))
 	cwd := strings.TrimSpace(q.Get("cwd"))
+	if cwd == "" && pane != "" && s.herdr != nil {
+		if agents, err := s.herdr.Agents(r.Context()); err == nil {
+			for _, ag := range agents {
+				if ag.PaneID == pane && deref(ag.Cwd) != "" {
+					cwd = deref(ag.Cwd)
+					break
+				}
+			}
+		}
+	}
 	if cwd == "" {
 		cwd = filepath.Dir(nodeRouterMemDir())
 	}
