@@ -309,3 +309,65 @@ fi
 		}
 	}
 }
+
+func TestLarkCardIncludesDelegateButtonExceptApprovalGates(t *testing.T) {
+	prev := larkCallbackActive.Swap(true)
+	t.Cleanup(func() { larkCallbackActive.Store(prev) })
+
+	// Normal 2+ option question must include the "你决定" delegate button matching Web UI.
+	normal := larkCard([]notice{{
+		text:    "发现预警，怎么处理？",
+		entryID: "e9101",
+		options: []string{"修掉误报", "暂不处理"},
+	}}, "http://hub:7788/#/swag")
+	for _, want := range []string{`"content":"你决定"`, `"opt":"` + larkDelegateReplyText + `"`} {
+		if !strings.Contains(normal, want) {
+			t.Fatalf("expected delegate button %q in normal card:\n%s", want, normal)
+		}
+	}
+
+	// Explicit human send/delete approval gate must NOT offer "你决定".
+	approval := larkCard([]notice{{
+		text:    "请确认是否发送",
+		entryID: "e9102",
+		options: []string{"确认以我身份发送", "取消"},
+	}}, "http://hub:7788/#/swag")
+	if strings.Contains(approval, `"content":"你决定"`) {
+		t.Fatalf("approval card must not include delegate button:\n%s", approval)
+	}
+
+	// Single-option card must NOT offer "你决定".
+	single := larkCard([]notice{{
+		text:    "单项确认",
+		entryID: "e9103",
+		options: []string{"知道了"},
+	}}, "http://hub:7788/#/swag")
+	if strings.Contains(single, `"content":"你决定"`) {
+		t.Fatalf("single-option card must not include delegate button:\n%s", single)
+	}
+}
+
+func TestSendNotificationsDropsResolvedBufferedOptions(t *testing.T) {
+	sent := fakeLark(t)
+	sp := &Super{
+		st: &State{
+			Entries: []*Entry{
+				{ID: "e1", Role: "swag", Thread: mainThread, Text: "需要调整吗？", Options: []string{"核对", "忽略"}},
+				{ID: "e2", Role: "user", Thread: mainThread, Text: "为啥就新增了一B"},
+			},
+			Dismissed: map[string]bool{},
+			Settings:  Settings{NotifyLark: true},
+		},
+		notifyBuf: []notice{
+			{tone: "swag", text: "需要调整吗？", entryID: "e1", options: []string{"核对", "忽略"}},
+		},
+		notifyAt: time.Now().Add(-30 * time.Second),
+	}
+	sp.sendNotifications()
+	if len(sp.notifyBuf) != 0 {
+		t.Fatalf("expected notifyBuf cleared, got %d", len(sp.notifyBuf))
+	}
+	if _, err := os.Stat(sent); err == nil {
+		t.Fatalf("resolved buffered option notice must not be sent to Lark")
+	}
+}

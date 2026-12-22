@@ -713,6 +713,30 @@
     });
   }
 
+  // Resolved option-card receipt & optional reopen toggle (avoids blank dangling prompts).
+  const reopenedOpts = new Set();
+  function renderResolvedReplyOpts(e, idx, allEntries, esc) {
+    if (!e?.id) return "";
+    let answer = "";
+    let otherDeck = false;
+    for (let j = idx + 1; j < allEntries.length; j++) {
+      const next = allEntries[j];
+      if (next.role === "user") {
+        const reId = next.re?.entry || "";
+        const ext = !!(next.ref || (!reId && (next.re?.text || next.re?.who)));
+        if (reId === e.id || (!reId && !otherDeck && !ext)) {
+          answer = String(next.text || "").replace(/\s+/g, " ").trim();
+          break;
+        }
+      } else if (next.role === "swag") {
+        otherDeck = true;
+      }
+    }
+    const shortAns = answer ? (answer.length > 26 ? answer.slice(0, 26) + "…" : answer) : "";
+    const label = shortAns ? `✓ 已回复：${shortAns}` : "✓ 已处理";
+    return `<div class="reply-resolved" data-entry="${esc(e.id)}"><span class="reply-resolved-txt" title="${esc(answer)}">${esc(label)}</span><button type="button" class="reply-reopen" data-reopen-opts="${esc(e.id)}">展开原选项</button></div>`;
+  }
+
   // 5% semantic micro-color badges ([!ok|warn|danger|info:label]) and ==highlight==.
   function formatMicroColor(s, keep) {
     if (!s || (!s.includes("[!") && !s.includes("=="))) return s;
@@ -728,6 +752,8 @@
     patchHTML,
     patchAskBox,
     toggleCustomReplyOpt,
+    reopenedOpts,
+    renderResolvedReplyOpts,
     formatMicroColor,
     syncAppBadge,
     fileChipLabel,

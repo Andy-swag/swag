@@ -82,6 +82,24 @@ func larkLookup() (bin, openID, who, problem string) {
 // any #fragment so both mobile (iOS/Android) and desktop Feishu open Swag in
 // the system default browser (reusing the 1-year login cookie) instead of
 // Feishu's ephemeral built-in WebView.
+const larkDelegateReplyText = "你结合上下文自行拍板并执行即可"
+
+// larkAllowDelegate matches the Web UI's "你决定" delegate button for 2+ option
+// questions while keeping explicit human send/delete approval gates untouched.
+func larkAllowDelegate(opts []string) bool {
+	if len(opts) < 2 {
+		return false
+	}
+	for _, raw := range opts {
+		o := strings.TrimSpace(raw)
+		if o == "你决定" || strings.Contains(o, "自行拍板") ||
+			strings.Contains(o, "确认以我身份发送") || strings.Contains(o, "确认发送") || strings.Contains(o, "确认删除") {
+			return false
+		}
+	}
+	return true
+}
+
 func larkJumpURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -385,6 +403,21 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 					"tag": "button", "type": btype, "width": "fill",
 					"text":      map[string]string{"tag": "plain_text", "content": clip(o, 40)},
 					"behaviors": []any{behav},
+				})
+			}
+			if useCB && larkAllowDelegate(n.options) {
+				val := map[string]string{
+					"re":      n.entryID,
+					"opt":     larkDelegateReplyText,
+					"summary": clip(n.text, 600),
+				}
+				if cid != "" {
+					val["cid"] = cid
+				}
+				els = append(els, map[string]any{
+					"tag": "button", "type": "default", "width": "fill",
+					"text":      map[string]string{"tag": "plain_text", "content": "你决定"},
+					"behaviors": []any{map[string]any{"type": "callback", "value": val}},
 				})
 			}
 		}

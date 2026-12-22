@@ -962,6 +962,19 @@ html[data-tl-enabled="0"] .tl-badge { display: none; }
 .reply-custom-send:hover:not(:disabled) { opacity: .9; }
 .reply-custom-send:active { transform: scale(.97); }
 .reply-custom-send:disabled { opacity: .45; pointer-events: none; }
+.reply-resolved {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin: -2px 0 6px; padding: 3px 10px; border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  font-size: 12px; color: var(--fg-3); max-width: 100%;
+}
+.reply-resolved-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(320px, 68vw); }
+.reply-reopen {
+  border: 0; background: transparent; padding: 1px 4px; border-radius: 6px;
+  font-size: 12px; color: var(--accent); cursor: pointer; flex: none;
+}
+.reply-reopen:hover { text-decoration: underline; }
 @media (pointer: coarse) {
   .reply-opt { min-block-size: 44px; min-inline-size: 44px; padding: 8px 16px; border-radius: 22px; font-size: 14px; }
 }
@@ -2689,8 +2702,16 @@ html[data-wp="1"] .md-code-wrap {
 @media (max-width: 760px) {
   .thread { overflow-x: hidden; max-width: 100%; }
   .msg, .say, .say > *, .event { min-width: 0; max-width: 100%; }
-  .cbar .chips { flex: 1 1 0; min-width: 0; }
+  .cbar { gap: 6px; }
+  .cbar .chips {
+    flex: 1 1 0; min-width: 0; padding-right: 18px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
   .cbar:has(.chips) .spacer { display: none; }
+  /* Hug the right edge on phones so the jump button does not cover left-aligned message text. */
+  .super-jump { left: auto; right: 14px; transform: none; animation: none; }
+  .super-jump:active { transform: scale(.94); }
   /* Compact chrome while the mobile soft keyboard is open so the timeline stays readable. */
   :root[data-kbd="1"] .crew { display: none; }
   :root[data-kbd="1"] .d-head { min-height: 40px; padding: 4px 10px; }

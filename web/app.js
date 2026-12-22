@@ -1407,9 +1407,9 @@
       const replyOpts = (e, idx) => {
         const opts = Array.isArray(e.options) ? e.options.filter((o) => typeof o === "string" && o.trim()) : [];
         if (opts.length) {
-          if (!entryPending(idx, e.id)) return "";
-          return `<div class="reply-opts" data-entry="${esc(e.id)}">${opts.map((o) =>
-            `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}<button type="button" class="reply-opt reply-custom-btn" data-custom-opt>自定义…</button></div>`;
+          const isPend = entryPending(idx, e.id), reo = !isPend && !!window.SwagChat?.reopenedOpts?.has(e.id);
+          if (!isPend && !reo) return window.SwagChat?.renderResolvedReplyOpts?.(e, idx, allEntries, esc) || "";
+          return `<div class="reply-opts${reo ? " is-reopened" : ""}" data-entry="${esc(e.id)}">${opts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}<button type="button" class="reply-opt reply-custom-btn" data-custom-opt>自定义…</button>${reo ? `<button type="button" class="reply-reopen" data-reopen-opts="${esc(e.id)}">收起</button>` : ""}</div>`;
         }
         if (e.check && entryPending(idx, e.id)) {
           return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>已看</button></div>`;
@@ -1860,11 +1860,12 @@
     catch (err) { delete grp.dataset.busy; grp.querySelectorAll("button,input").forEach((x) => { x.disabled = false; }); toast(err.message, "attn"); }
   };
   $("#super-thread").addEventListener("click", (ev) => {
-    const ack = ev.target.closest(".reply-ack[data-ack]"), cus = ev.target.closest(".reply-custom-btn[data-custom-opt]");
+    const ack = ev.target.closest(".reply-ack[data-ack]"), cus = ev.target.closest(".reply-custom-btn[data-custom-opt]"), reo = ev.target.closest("[data-reopen-opts]");
     if (ack) { ev.preventDefault(); dismissPending(ack.dataset.ack); return; }
+    if (reo) { const id = reo.dataset.reopenOpts, s = window.SwagChat?.reopenedOpts; if (id && s) { s.has(id) ? s.delete(id) : s.add(id); renderSuper({ force: true }); } return; }
     if (cus) { const grp = cus.closest(".reply-opts[data-entry]"), e = narrow() && chatEntries().find((x) => x.id === grp?.dataset.entry); if (e) { setReply(e); return; } window.SwagChat?.toggleCustomReplyOpt?.(grp, cus, sendReplyOpt); return; }
-    const b = ev.target.closest(".reply-opt[data-opt]");
-    if (b) sendReplyOpt(b.closest(".reply-opts[data-entry]"), b.dataset.opt);
+    const b = ev.target.closest(".reply-opt[data-opt]"), grp = b?.closest(".reply-opts[data-entry]");
+    if (b) { window.SwagChat?.reopenedOpts?.delete(grp?.dataset.entry); sendReplyOpt(grp, b.dataset.opt); }
   });
 
   $("#pending-wrap").addEventListener("click", (ev) => {

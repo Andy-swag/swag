@@ -64,12 +64,23 @@ func (sp *Super) sendNotifications() {
 		sp.mu.Unlock()
 		return
 	}
-	notices := sp.notifyBuf
+	pend := sp.pendingIDsLocked()
+	notices := make([]notice, 0, len(sp.notifyBuf))
+	for _, n := range sp.notifyBuf {
+		if (len(n.options) > 0 || n.check) && n.entryID != "" && !pend[n.entryID] {
+			continue
+		}
+		notices = append(notices, n)
+	}
+	sp.notifyBuf, sp.notifyAt = nil, time.Now()
+	if len(notices) == 0 {
+		sp.mu.Unlock()
+		return
+	}
 	text := noticesText(notices)
 	url, toLark := sp.st.Settings.NotifyWebhook, sp.st.Settings.NotifyLark
 	looking := time.Since(sp.seenAt) < 75*time.Second
 	link := sp.s.externalWebBaseURL(sp.seenURL)
-	sp.notifyBuf, sp.notifyAt = nil, time.Now()
 	sp.mu.Unlock()
 	urgent := false
 	for _, n := range notices {
