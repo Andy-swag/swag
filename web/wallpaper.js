@@ -1,4 +1,4 @@
-/* Swag — Theme skins (Slam Dunk Shohoku #10 / Sakura) & customizable background wallpaper */
+/* Swag — Customizable background wallpaper (Slam Dunk / Sakura / custom) with opacity & blur controls */
 (() => {
   "use strict";
 
@@ -6,27 +6,29 @@
   const LEGACY_KEY = "swag.wallpaper.v1";
   const PRESET_SLAMDUNK = "/wallpaper-slamdunk.jpg";
   const PRESET_SAKURA = "/wallpaper-sakura.jpg";
-  const DEFAULTS = { skin: "slamdunk", mode: "slamdunk", src: PRESET_SLAMDUNK, opacity: 34, blur: 0 };
+  const DEFAULTS = { mode: "slamdunk", src: PRESET_SLAMDUNK, opacity: 34, blur: 0 };
+
+  function presetUrl(mode) {
+    if (mode === "slamdunk") return PRESET_SLAMDUNK;
+    if (mode === "sakura") return PRESET_SAKURA;
+    return "";
+  }
 
   function loadCfg() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
       if (raw && typeof raw === "object") {
-        const skin = raw.skin === "sakura" ? "sakura" : "slamdunk";
         const mode = (raw.mode === "slamdunk" || raw.mode === "sakura" || raw.mode === "custom" || raw.mode === "none")
           ? raw.mode
-          : (skin === "slamdunk" ? "slamdunk" : "sakura");
-        const fallbackSrc = mode === "slamdunk" ? PRESET_SLAMDUNK : mode === "sakura" ? PRESET_SAKURA : "";
-        const src = typeof raw.src === "string" && raw.src ? raw.src : fallbackSrc;
+          : "slamdunk";
+        const src = typeof raw.src === "string" && raw.src ? raw.src : presetUrl(mode);
         const opacity = Number.isFinite(+raw.opacity) ? Math.max(0, Math.min(100, Math.round(+raw.opacity))) : DEFAULTS.opacity;
         const blur = Number.isFinite(+raw.blur) ? Math.max(0, Math.min(16, Math.round(+raw.blur))) : DEFAULTS.blur;
-        return { skin, mode, src, opacity, blur };
+        return { mode, src, opacity, blur };
       }
-      // Migrate v1 user custom/none choices while upgrading default sakura users to Slam Dunk.
       const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
       if (legacy && typeof legacy === "object" && (legacy.mode === "custom" || legacy.mode === "none")) {
         return {
-          skin: "slamdunk",
           mode: legacy.mode,
           src: typeof legacy.src === "string" ? legacy.src : "",
           opacity: Number.isFinite(+legacy.opacity) ? Math.max(0, Math.min(100, Math.round(+legacy.opacity))) : DEFAULTS.opacity,
@@ -59,31 +61,13 @@
     return layer;
   }
 
-  function ensureJerseyBadge() {
-    const brand = document.querySelector(".side-head .brand");
-    if (!brand || brand.querySelector(".sd-jersey")) return;
-    const badge = document.createElement("span");
-    badge.className = "sd-jersey";
-    badge.title = "湘北 #10 · 灌篮高手主题";
-    badge.textContent = "#10";
-    brand.appendChild(badge);
-  }
-
-  function presetUrl(mode) {
-    if (mode === "slamdunk") return PRESET_SLAMDUNK;
-    if (mode === "sakura") return PRESET_SAKURA;
-    return "";
-  }
-
   function apply(cfg = loadCfg()) {
     const layer = ensureLayer();
-    ensureJerseyBadge();
     const root = document.documentElement;
-    root.dataset.skin = cfg.skin === "sakura" ? "sakura" : "slamdunk";
+    delete root.dataset.skin;
     const url = cfg.mode === "custom" ? (cfg.src || "").trim() : presetUrl(cfg.mode);
     const active = !!url && cfg.opacity > 0;
     root.dataset.wp = active ? "1" : "0";
-    root.dataset.wpMode = active ? cfg.mode : "none";
     if (!layer) return;
     if (!active) {
       layer.style.backgroundImage = "";
@@ -95,7 +79,7 @@
     const safeUrl = url.replace(/["\\]/g, "\\$&");
     layer.style.backgroundImage = `url("${safeUrl}")`;
     layer.style.opacity = String(cfg.opacity / 100);
-    layer.style.setProperty("--wp-blur", cfg.blur > 0 ? `${cfg.blur}px` : "0px");
+    layer.style.filter = cfg.blur > 0 ? `blur(${cfg.blur}px)` : "";
     layer.style.transform = cfg.blur > 0 ? "scale(1.03)" : "";
   }
 
@@ -141,14 +125,7 @@
       const urlPlaceholder = cfg.src && cfg.src.startsWith("data:") ? "已加载本地图片（可重新选择或粘贴 URL 替换）" : "粘贴图片链接 https://… 或选择本地图片";
       wrap.innerHTML = `
         <div class="pref">
-          <div class="pl"><b>视觉风格</b><small>湘北 #10 红黑球衣漫画质感，或切回柔和樱花风</small></div>
-          <div class="seg" data-wp-skin>
-            <button type="button" data-s="slamdunk" class="${cfg.skin === "slamdunk" ? "on" : ""}">湘北 #10</button>
-            <button type="button" data-s="sakura" class="${cfg.skin === "sakura" ? "on" : ""}">樱花默认</button>
-          </div>
-        </div>
-        <div class="pref">
-          <div class="pl"><b>背景图</b><small>为对话区叠一层淡彩底图，左侧留白不挡字</small></div>
+          <div class="pl"><b>背景图</b><small>为对话区叠一层柔和底图，调低透明度不影响阅读</small></div>
           <div class="seg" data-wp-mode>
             <button type="button" data-m="slamdunk" class="${cfg.mode === "slamdunk" ? "on" : ""}">灌篮高手</button>
             <button type="button" data-m="sakura" class="${cfg.mode === "sakura" ? "on" : ""}">樱花素描</button>
@@ -165,7 +142,7 @@
           ${customIsUrl ? "" : `<small class="muted">请选择本地图片或输入图片 URL</small>`}
         </div>` : ""}
         ${showDetail ? `<div class="pref">
-          <div class="pl"><b>背景透明度</b><small>推荐 20% – 38%，文字更清晰</small></div>
+          <div class="pl"><b>背景透明度</b><small>推荐 15% – 35%，文字更清晰</small></div>
           <div class="wp-range-wrap">
             <input type="range" class="wp-range" data-wp-opacity min="0" max="100" step="1" value="${cfg.opacity}">
             <span class="wp-val" data-wp-opacity-val>${cfg.opacity}%</span>
@@ -182,16 +159,6 @@
     };
 
     wrap.addEventListener("click", (ev) => {
-      const sBtn = ev.target.closest("[data-wp-skin] button[data-s]");
-      if (sBtn) {
-        const s = sBtn.dataset.s === "sakura" ? "sakura" : "slamdunk";
-        const nextMode = (cfg.mode === "slamdunk" || cfg.mode === "sakura") ? s : cfg.mode;
-        cfg = { ...cfg, skin: s, mode: nextMode, src: nextMode === "custom" ? cfg.src : presetUrl(nextMode) };
-        saveCfg(cfg);
-        apply(cfg);
-        render();
-        return;
-      }
       const mBtn = ev.target.closest("[data-wp-mode] button[data-m]");
       if (mBtn) {
         const m = mBtn.dataset.m;
