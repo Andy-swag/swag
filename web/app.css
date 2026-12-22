@@ -2859,3 +2859,107 @@ html[data-wp="1"] .d-head {
 /* Dark theme keeps the veil subtle */
 :root[data-theme="dark"] .cbox { box-shadow: var(--shadow); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cbox { box-shadow: var(--shadow); } }
+
+/* ─────────────── Premium glass layer (v0.9.55): one painting under the whole app ─────────────── */
+@media not (pointer: coarse) { .app { position: relative; } }
+.app > #swag-bg-layer { position: absolute; inset: 0; z-index: 0; }
+.app > .side, .app > .main, .app > .filepane { position: relative; z-index: 1; }
+html[data-wp="1"] main.main { background: transparent; }
+
+/* Refined rendering */
+body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+
+/* Sidebar: frosted paper over the faint painting */
+html[data-wp="1"] .side {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-2) 82%, transparent) 0%, color-mix(in srgb, var(--bg-2) 74%, transparent) 100%);
+  backdrop-filter: blur(22px) saturate(1.25); -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  border-right: 1px solid color-mix(in srgb, var(--line-2) 55%, transparent);
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.35);
+}
+html[data-wp="1"] .side-foot,
+html[data-wp="1"] .side-quota { border-top-color: color-mix(in srgb, var(--line) 60%, transparent); }
+
+/* Navigation & list rows: quiet hover, elevated glass card when active */
+.nav-item, .item { transition: background .16s ease, box-shadow .16s ease, transform .16s ease; }
+.nav-item.active, .item.active {
+  position: relative;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line-2) 70%, transparent),
+              0 1px 2px rgba(120,40,70,.05), 0 6px 16px -8px rgba(120,40,70,.18),
+              inset 0 1px 0 rgba(255,255,255,.65);
+}
+.nav-item.active::before, .item.active::before {
+  content: ""; position: absolute; left: 0; top: 22%; bottom: 22%; width: 3px; border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 45%, transparent));
+}
+.nav-item.active .name, .item.active .name { color: var(--fg); font-weight: 600; }
+.nav-item:not(.active):hover, .item:not(.active):hover { background: color-mix(in srgb, var(--bg) 46%, transparent); }
+.group-h { letter-spacing: .04em; }
+
+/* Segmented controls: glass track, floating thumb */
+.seg {
+  background: color-mix(in srgb, var(--bg-3) 70%, transparent);
+  box-shadow: inset 0 1px 2px rgba(120,40,70,.06);
+  border-radius: 10px;
+}
+.seg button { border-radius: 8px; }
+.seg button.on { box-shadow: 0 1px 2px rgba(120,40,70,.08), 0 4px 10px -6px rgba(120,40,70,.22), inset 0 1px 0 rgba(255,255,255,.7); }
+
+/* Header + worker crew read as one frosted band */
+html[data-wp="1"] .crew {
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  backdrop-filter: blur(14px) saturate(1.1); -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  border-bottom-color: color-mix(in srgb, var(--line) 60%, transparent);
+}
+.chip {
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  border-color: color-mix(in srgb, var(--line-2) 70%, transparent);
+  box-shadow: 0 1px 2px rgba(120,40,70,.04), inset 0 1px 0 rgba(255,255,255,.6);
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.chip:hover { border-color: color-mix(in srgb, var(--accent) 30%, var(--line-2)); box-shadow: 0 4px 12px -6px rgba(120,40,70,.25); transform: translateY(-1px); }
+
+/* User bubble: pearl glass with a hairline and inner highlight */
+.msg.user {
+  background: linear-gradient(180deg, rgba(255,250,252,.92) 0%, rgba(252,236,243,.88) 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, rgba(255,255,255,.6));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.85),
+              0 1px 2px color-mix(in srgb, var(--accent) 10%, transparent),
+              0 10px 24px -14px color-mix(in srgb, var(--accent) 45%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+#v-swag .msg.user .re { opacity: .55; }
+
+/* Composer: inner highlight + softer elevation */
+.cbox {
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7),
+              0 1px 2px rgba(120,40,70,.05), 0 16px 40px -20px rgba(120,40,70,.28);
+}
+.cbox:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-2));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.7),
+              0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent),
+              0 16px 40px -18px rgba(120,40,70,.32);
+}
+.send { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent)); }
+
+/* Sidebar quota & footer widgets as small glass cards */
+html[data-wp="1"] .sq-btn { background: color-mix(in srgb, var(--bg) 62%, transparent); border-radius: 10px; }
+
+/* Dark theme: keep glass but drop the pearl highlights */
+:root[data-theme="dark"] .msg.user,
+:root[data-theme="dark"] .nav-item.active, :root[data-theme="dark"] .item.active,
+:root[data-theme="dark"] .chip, :root[data-theme="dark"] .cbox, :root[data-theme="dark"] .seg button.on {
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme="dark"] .msg.user { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .msg.user,
+  :root:not([data-theme="light"]) .nav-item.active, :root:not([data-theme="light"]) .item.active,
+  :root:not([data-theme="light"]) .chip, :root:not([data-theme="light"]) .cbox, :root:not([data-theme="light"]) .seg button.on {
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-theme="light"]) .msg.user { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+}
+@media (prefers-reduced-motion: reduce) { .chip:hover { transform: none; } }

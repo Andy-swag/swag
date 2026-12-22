@@ -49,15 +49,17 @@
   }
 
   function ensureLayer() {
-    const main = document.querySelector("main.main");
-    if (!main) return null;
+    // The painting spans the whole app (sidebar + conversation) so the left
+    // column shows a faint, frosted continuation of the same scene.
+    const host = document.getElementById("app") || document.querySelector("main.main");
+    if (!host) return null;
     let layer = document.getElementById("swag-bg-layer");
     if (!layer) {
       layer = document.createElement("div");
       layer.id = "swag-bg-layer";
       layer.setAttribute("aria-hidden", "true");
-      main.prepend(layer);
     }
+    if (layer.parentElement !== host) host.prepend(layer);
     return layer;
   }
 
