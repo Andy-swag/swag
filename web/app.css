@@ -2753,3 +2753,109 @@ html[data-wp="1"] .md-code-wrap {
   padding: 0.05em 0.28em; border-radius: 4px; color: inherit;
   background: color-mix(in srgb, var(--attn) 17%, transparent);
 }
+
+/* ─────────────── UI polish (v0.9.54): soft paper, airy cards, readable over wallpaper ─────────────── */
+/* Reading veil: a soft wash behind the conversation column so text stays crisp
+   over a full-bleed wallpaper, while the painting still shows at the edges. */
+html[data-wp="1"] main.main::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse min(62%, 760px) 135% at 50% 50%,
+      color-mix(in srgb, var(--bg) 70%, transparent) 0%,
+      color-mix(in srgb, var(--bg) 46%, transparent) 58%,
+      transparent 100%);
+}
+@media (max-width: 760px) {
+  html[data-wp="1"] main.main::after { background: color-mix(in srgb, var(--bg) 52%, transparent); }
+}
+
+/* Typography rhythm */
+.msg { letter-spacing: .005em; }
+.msg.assistant { color: color-mix(in srgb, var(--fg) 94%, var(--fg-2)); }
+.msg.assistant strong { color: var(--fg); font-weight: 650; }
+.msg.assistant h2, .msg.assistant h3, .msg.assistant h4 {
+  display: flex; align-items: center; gap: 8px; color: var(--fg);
+}
+.msg.assistant h2::before, .msg.assistant h3::before {
+  content: ""; flex: none; width: 4px; height: 1em; border-radius: 4px;
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 35%, transparent));
+}
+.msg.assistant blockquote {
+  padding: 6px 12px; border-left: 3px solid color-mix(in srgb, var(--accent) 45%, var(--line-2));
+  border-radius: 0 10px 10px 0; background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.msg code { border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.msg pre code, .msg.user code { border: 0; }
+.msg pre { border-radius: 12px; box-shadow: var(--shadow-sm); }
+
+/* Tables: rounded card with a tinted header row */
+.say .md-table {
+  border: 1px solid var(--line); border-radius: 12px; padding: 0;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  box-shadow: var(--shadow-sm);
+}
+.say .md-table th, .say .md-table td { padding: 9px 18px 9px 0; }
+.say .md-table th:first-child, .say .md-table td:first-child { padding-left: 14px; }
+.say .md-table th:last-child, .say .md-table td:last-child { padding-right: 14px; }
+.say .md-table thead th {
+  padding-top: 9px; font-size: 13px; color: var(--fg-2);
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-2));
+}
+.say .md-table tbody tr:hover td { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+
+/* Avatar & user bubble */
+.avatar:has(img) img { box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.msg.user {
+  border-radius: 20px 20px 6px 20px; padding: 10px 16px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 10%, transparent),
+              0 6px 18px -8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* Time separators & event rows read as small pills */
+html[data-wp="1"] .time-sep { color: var(--fg-2); }
+html[data-wp="1"] .event:not(.error) {
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+  border-color: color-mix(in srgb, var(--line) 60%, transparent);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  color: var(--fg-2);
+}
+a.event:hover { background: color-mix(in srgb, var(--accent) 6%, var(--bg-2)); }
+
+/* Quick replies: gentle lift */
+.reply-opt { box-shadow: var(--shadow-sm); }
+.reply-opt:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--accent) 40%, transparent); }
+.reply-opt:first-child { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 92%, #fff), var(--accent)); }
+html[data-wp="1"] .reply-opt:not(:first-child),
+html[data-wp="1"] .reply-resolved,
+html[data-wp="1"] .reply-ack { background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+@media (prefers-reduced-motion: reduce) { .reply-opt:not(:disabled):hover { transform: none; } }
+
+/* Composer: floating frosted card */
+.cbox { border-radius: 22px; box-shadow: 0 1px 2px rgba(120,40,70,.05), 0 10px 30px -12px rgba(120,40,70,.18); }
+html[data-wp="1"] .cbox {
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15); -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border-color: color-mix(in srgb, var(--line-2) 80%, transparent);
+}
+.send { box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 60%, transparent); transition: transform .1s, opacity .15s, box-shadow .15s; }
+.send:not(:disabled):hover { box-shadow: 0 6px 16px -4px color-mix(in srgb, var(--accent) 70%, transparent); }
+html[data-wp="1"] .pending-bar { backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+
+/* Header: frosted with a hairline */
+html[data-wp="1"] .d-head {
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  backdrop-filter: blur(14px) saturate(1.1); -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+/* Slim, quiet scrollbars (WebKit) */
+.thread::-webkit-scrollbar, .side ::-webkit-scrollbar { width: 8px; height: 8px; }
+.thread::-webkit-scrollbar-thumb, .side ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 18%, var(--line-2)); border-radius: 8px;
+  border: 2px solid transparent; background-clip: content-box;
+}
+.thread::-webkit-scrollbar-track, .side ::-webkit-scrollbar-track { background: transparent; }
+
+/* Dark theme keeps the veil subtle */
+:root[data-theme="dark"] .cbox { box-shadow: var(--shadow); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cbox { box-shadow: var(--shadow); } }
