@@ -1391,16 +1391,9 @@
         if (!id) return false;
         if (sup.hasPending) return pendIds.has(id);
         if (dismissedLocal.has(id)) return false;
-        let otherDeck = false;
         for (let j = idx + 1; j < allEntries.length; j++) {
           const next = allEntries[j];
-          if (next.role === "user") {
-            const reId = next.re?.entry || "";
-            const ext = !!(next.ref || (!reId && (next.re?.text || next.re?.who)));
-            if (reId === id || (!reId && !otherDeck && !ext)) return false;
-          } else if (next.role === "swag") {
-            otherDeck = true;
-          }
+          if (next.role === "user" && next.re?.entry === id) return false;
         }
         return true;
       };

@@ -1624,11 +1624,10 @@ func (sp *Super) Dismiss(id string) {
 }
 
 // pendingLocked computes unanswered --opt and --check Swag messages in chat:main.
-// An item resolves when:
+// An item resolves ONLY on explicit action:
 //  1. the human tapped「已看」or × (/api/super/dismiss),
-//  2. the human tapped one of its options or quoted it (re.entry == e.id),
-//  3. the human sent a plain unquoted message right after it with no other
-//     role=="swag" reply in between (system/worker events do not interrupt).
+//  2. the human tapped one of its options, submitted its custom reply, or quoted it (re.entry == e.id).
+// Plain unquoted user messages in the main composer never auto-resolve an open option/check card.
 func (sp *Super) pendingLocked(now time.Time) []PendingItem {
 	es := sp.st.Entries
 	var out []PendingItem
@@ -1646,28 +1645,14 @@ func (sp *Super) pendingLocked(now time.Time) []PendingItem {
 		if len(opts) == 0 && !e.Check {
 			continue
 		}
-		resolved, otherDeck := false, false
+		resolved := false
 		for j := i + 1; j < len(es); j++ {
 			next := es[j]
 			if next.Thread != "" && next.Thread != mainThread {
 				continue
 			}
-			switch next.Role {
-			case "user":
-				reID := ""
-				extQuote := false
-				if next.Re != nil {
-					reID = next.Re.Entry
-					extQuote = reID == "" && (strings.TrimSpace(next.Re.Text) != "" || strings.TrimSpace(next.Re.Who) != "")
-				}
-				external := extQuote || strings.TrimSpace(next.Ref) != ""
-				if reID == e.ID || (reID == "" && !otherDeck && !external) {
-					resolved = true
-				}
-			case "swag":
-				otherDeck = true
-			}
-			if resolved {
+			if next.Role == "user" && next.Re != nil && next.Re.Entry == e.ID {
+				resolved = true
 				break
 			}
 		}

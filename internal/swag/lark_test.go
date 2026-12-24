@@ -353,7 +353,7 @@ func TestSendNotificationsDropsResolvedBufferedOptions(t *testing.T) {
 		st: &State{
 			Entries: []*Entry{
 				{ID: "e1", Role: "swag", Thread: mainThread, Text: "需要调整吗？", Options: []string{"核对", "忽略"}},
-				{ID: "e2", Role: "user", Thread: mainThread, Text: "为啥就新增了一B"},
+				{ID: "e2", Role: "user", Thread: mainThread, Text: "核对", Re: &Quote{Entry: "e1"}},
 			},
 			Dismissed: map[string]bool{},
 			Settings:  Settings{NotifyLark: true},

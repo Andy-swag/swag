@@ -718,18 +718,11 @@
   function renderResolvedReplyOpts(e, idx, allEntries, esc) {
     if (!e?.id) return "";
     let answer = "";
-    let otherDeck = false;
     for (let j = idx + 1; j < allEntries.length; j++) {
       const next = allEntries[j];
-      if (next.role === "user") {
-        const reId = next.re?.entry || "";
-        const ext = !!(next.ref || (!reId && (next.re?.text || next.re?.who)));
-        if (reId === e.id || (!reId && !otherDeck && !ext)) {
-          answer = String(next.text || "").replace(/\s+/g, " ").trim();
-          break;
-        }
-      } else if (next.role === "swag") {
-        otherDeck = true;
+      if (next.role === "user" && next.re?.entry === e.id) {
+        answer = String(next.text || "").replace(/\s+/g, " ").trim();
+        break;
       }
     }
     const shortAns = answer ? (answer.length > 26 ? answer.slice(0, 26) + "…" : answer) : "";

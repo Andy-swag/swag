@@ -95,8 +95,8 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 		t.Fatalf("pending after option/quote reply = %v, want empty", got)
 	}
 
-	// Rule ③a: a plain user message right after the option message resolves it,
-	// even when worker/system event lines sit between them.
+	// Plain unquoted user message right after an option message must NOT auto-resolve it,
+	// so side questions in the main composer never swallow pending option/approval cards.
 	e2, _ := sp.Reply(mainThread, "要重跑全量算子还是复用打分表？", "", []string{"复用打分表", "重跑算子"})
 	sp.mu.Lock()
 	sp.addEntryLocked("event", mainThread, "df-check 完成了一轮", "df-check", "done")
@@ -105,11 +105,18 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e2.ID}) {
 		t.Fatalf("pending after events = %v, want [%s]", got, e2.ID)
 	}
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "直接复用现有表就行，别重跑"}); rec.Code != 200 {
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "顺便问下另一个任务啥时候完？"}); rec.Code != 200 {
 		t.Fatalf("say status = %d", rec.Code)
 	}
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{e2.ID}) {
+		t.Fatalf("plain unquoted message must NOT resolve e2, got %v", got)
+	}
+	// Explicit quote / custom reply (re == e2.ID) resolves e2.
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "直接复用现有表就行，别重跑", "re": e2.ID}); rec.Code != 200 {
+		t.Fatalf("explicit reply status = %d", rec.Code)
+	}
 	if got := pendingIDs(t, call); len(got) != 0 {
-		t.Fatalf("pending after direct plain reply = %v, want empty", got)
+		t.Fatalf("pending after explicit reply = %v, want empty", got)
 	}
 
 	// Rule ③b: if another Swag reply arrives before the user speaks, a plain
@@ -132,16 +139,20 @@ func TestPendingScopeAndFourResolutionRules(t *testing.T) {
 		t.Fatalf("e3 should stay pending when Swag spoke in between, got %v", got)
 	}
 
-	// Two consecutive option messages in the same turn: an unquoted reply only
-	// resolves the latest one (right above the user's message), keeping earlier ones safe.
+	// Two consecutive option messages: an unquoted reply resolves NEITHER;
+	// only explicit re == e.ID (or dismiss) resolves each card.
 	e4, _ := sp.Reply(mainThread, "问题 A：要不要升级依赖？", "", []string{"升", "不升"})
 	e5, _ := sp.Reply(mainThread, "问题 B：要不要顺手发版？", "", []string{"发版", "先不发"})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e3.ID, e4.ID, e5.ID}) {
 		t.Fatalf("pending before plain reply to consecutive = %v", got)
 	}
-	call("POST", "/api/super/say", map[string]any{"text": "先不发"})
+	call("POST", "/api/super/say", map[string]any{"text": "顺嘴问个别的"})
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{e3.ID, e4.ID, e5.ID}) {
+		t.Fatalf("plain reply must resolve none, got %v", got)
+	}
+	call("POST", "/api/super/say", map[string]any{"text": "先不发", "re": e5.ID})
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{e3.ID, e4.ID}) {
-		t.Fatalf("plain reply should resolve e5 only, got %v", got)
+		t.Fatalf("explicit reply should resolve e5 only, got %v", got)
 	}
 
 	// Quoting e3 many turns later resolves e3 (Rule ②).
@@ -298,7 +309,7 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 		t.Fatalf("quoting cQuote should resolve it, got %v", got)
 	}
 
-	// Rule ③a: direct unquoted user reply (even with worker event in between) resolves --check.
+	// Direct unquoted user message must NOT resolve --check; only explicit re == e.ID or dismiss does.
 	cDirect, _ := sp.Reply(mainThread, "这个开放式问题想听你的想法：下周重点先排哪块？", "", nil, true)
 	sp.mu.Lock()
 	sp.addEntryLocked("event", mainThread, "worker-a 完成了一轮", "worker-a", "done")
@@ -306,9 +317,13 @@ func TestReplyCheckPersistencePendingAndFourResolutions(t *testing.T) {
 	if got := pendingIDs(t, call); !slices.Equal(got, []string{cDirect.ID}) {
 		t.Fatalf("cDirect pending = %v, want [%s]", got, cDirect.ID)
 	}
-	call("POST", "/api/super/say", map[string]any{"text": "先做稳定性专项"})
+	call("POST", "/api/super/say", map[string]any{"text": "顺便查下今天的日志"})
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{cDirect.ID}) {
+		t.Fatalf("plain unquoted message must NOT resolve cDirect, got %v", got)
+	}
+	call("POST", "/api/super/say", map[string]any{"text": "先做稳定性专项", "re": cDirect.ID})
 	if got := pendingIDs(t, call); len(got) != 0 {
-		t.Fatalf("direct reply should resolve cDirect, got %v", got)
+		t.Fatalf("explicit quoted reply should resolve cDirect, got %v", got)
 	}
 
 	// Persistence across SQLite saveState/loadState and /api/super/earlier, plus 7-day cutoff.
@@ -549,11 +564,17 @@ func TestPendingExternalSayDoesNotResolve(t *testing.T) {
 		}
 	}
 
-	// A genuine plain user reply (without source metadata) still resolves it.
-	if rec := call("POST", "/api/super/say", map[string]any{"text": "Option A please"}); rec.Code != 200 {
+	// A plain unquoted user message must NOT resolve it; only an explicit re == optEntry.ID does.
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "unrelated side question"}); rec.Code != 200 {
 		t.Fatalf("plain say status = %d", rec.Code)
 	}
+	if got := pendingIDs(t, call); !slices.Equal(got, []string{optEntry.ID}) {
+		t.Fatalf("plain unquoted user reply wrongly cleared pending: got %v, want [%s]", got, optEntry.ID)
+	}
+	if rec := call("POST", "/api/super/say", map[string]any{"text": "Option A", "re": optEntry.ID}); rec.Code != 200 {
+		t.Fatalf("explicit say status = %d", rec.Code)
+	}
 	if got := pendingIDs(t, call); len(got) != 0 {
-		t.Fatalf("plain user reply did not resolve pending: got %v", got)
+		t.Fatalf("explicit user reply did not resolve pending: got %v", got)
 	}
 }
