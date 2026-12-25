@@ -399,6 +399,9 @@ func (s *Server) nodeContextUsage(w http.ResponseWriter, r *http.Request) {
 	session := strings.TrimSpace(q.Get("session"))
 	pane := strings.TrimSpace(q.Get("pane"))
 	cwd := strings.TrimSpace(q.Get("cwd"))
+	if ms, err := strconv.ParseInt(strings.TrimSpace(q.Get("started")), 10, 64); err == nil && ms > 0 && pane != "" {
+		s.markStartedAt(pane, time.UnixMilli(ms))
+	}
 	if cwd == "" && pane != "" && s.herdr != nil {
 		if agents, err := s.herdr.Agents(r.Context()); err == nil {
 			for _, ag := range agents {
@@ -433,6 +436,11 @@ func (s *Server) remoteContextUsage(ctx context.Context, machineID, kind, sessio
 	}
 	if rawPane != "" {
 		q.Set("pane", rawPane)
+		if since, ok := s.startedAt(rawPane + "@" + machineID); ok {
+			q.Set("started", strconv.FormatInt(since.UnixMilli(), 10))
+		} else if since, ok := s.startedAt(rawPane); ok {
+			q.Set("started", strconv.FormatInt(since.UnixMilli(), 10))
+		}
 	}
 	if cwd != "" {
 		q.Set("cwd", cwd)

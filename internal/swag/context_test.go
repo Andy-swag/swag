@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestContextUsage(t *testing.T) {
@@ -114,4 +116,111 @@ func TestSwagBodyOldHead(t *testing.T) {
 			t.Fatalf("%q -> %q", h[:20], b)
 		}
 	}
+}
+
+func TestGuessAgyHealsPreStartStaleClaimAndRemoteStarted(t *testing.T) {
+	home := t.TempDir()
+	agyRoot := filepath.Join(home, ".gemini", "antigravity")
+	brain := filepath.Join(agyRoot, "brain")
+	workCwd := filepath.Join(home, "router-work")
+	if err := os.MkdirAll(agyRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workCwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reset package-level caches for isolated test run.
+	agyIndex.Lock()
+	agyIndex.ws = nil
+	agyIndex.Unlock()
+	claimed.Lock()
+	prevClaimed := claimed.m
+	claimed.m = map[string]string{}
+	claimed.Unlock()
+	t.Cleanup(func() {
+		claimed.Lock()
+		claimed.m = prevClaimed
+		claimed.Unlock()
+		agyIndex.Lock()
+		agyIndex.ws = nil
+		agyIndex.Unlock()
+	})
+
+	// Seed conversation_summaries.db with a retired conversation ("old-conv").
+	dbPath := filepath.Join(agyRoot, "conversation_summaries.db")
+	db, err := openDB(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, last_modified_time TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	nowUTC := "2099-01-01 00:00:00"
+	urisJSON, _ := json.Marshal([]string{"file://" + workCwd})
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, ?, ?)`, "old-conv", string(urisJSON), nowUTC); err != nil {
+		t.Fatal(err)
+	}
+
+	oldTranscript := filepath.Join(brain, "old-conv", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(oldTranscript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldTranscript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &Server{home: home}
+	// 1. Before startedAt is known (e.g. pre-fix race or node restart), guessAgy claims old-conv.
+	if got := srv.guessAgy(brain, "wNew:p1", workCwd); got != oldTranscript {
+		t.Fatalf("unstarted fallback got %q, want %q", got, oldTranscript)
+	}
+
+	// 2. Hub polls /api/node/context-usage with started=<after old-conv birth>:
+	// node records startedAt, heals the stale pre-start claim, and reports 0 usage while 0-turn.
+	futureStart := (osFileBorn(t, filepath.Join(brain, "old-conv")).Add(5 * time.Minute)).UnixMilli()
+	mux := http.NewServeMux()
+	srv.nodeRoutesExtra(mux)
+	req := httptest.NewRequest("GET", "/api/node/context-usage?kind=agy&pane=wNew:p1&cwd="+workCwd+"&started="+strconv.FormatInt(futureStart, 10), nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("node context-usage status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := srv.guessAgy(brain, "wNew:p1", workCwd); got != "" {
+		t.Fatalf("after started timestamp known, stale claim must be healed to empty, got %q", got)
+	}
+
+	// 3. Once the fresh conversation ("new-conv") is born after startedAt, guessAgy binds to it.
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, ?, ?)`, "new-conv", string(urisJSON), nowUTC); err != nil {
+		t.Fatal(err)
+	}
+	agyIndex.Lock()
+	agyIndex.ws = nil
+	agyIndex.Unlock()
+	newTranscript := filepath.Join(brain, "new-conv", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(newTranscript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newTranscript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newBorn := osFileBorn(t, filepath.Join(brain, "new-conv"))
+	srv.markStartedAt("wNew:p1", newBorn)
+	if got := srv.guessAgy(brain, "wNew:p1", workCwd); got != newTranscript {
+		t.Fatalf("fresh conversation got %q, want %q", got, newTranscript)
+	}
+}
+
+func osFileBorn(t *testing.T, dir string) time.Time {
+	t.Helper()
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bt := birthTime(fi); !bt.IsZero() {
+		return bt
+	}
+	return fi.ModTime()
 }

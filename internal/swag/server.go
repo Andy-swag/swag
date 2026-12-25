@@ -39,12 +39,19 @@ type Server struct {
 }
 
 func (s *Server) markStarted(pane string) {
+	s.markStartedAt(pane, time.Now())
+}
+
+func (s *Server) markStartedAt(pane string, at time.Time) {
+	if pane == "" || at.IsZero() {
+		return
+	}
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
 	if s.started == nil {
 		s.started = map[string]time.Time{}
 	}
-	s.started[pane] = time.Now()
+	s.started[pane] = at
 }
 
 func (s *Server) startedAt(pane string) (time.Time, bool) {
@@ -718,6 +725,7 @@ func (s *Server) startAgentWithProfile(ctx context.Context, machine, herdrKind, 
 	if err != nil {
 		return "", "", err
 	}
+	s.markStarted(paneID)
 	if cmd := buildEnvExportCmd(getAuthProfileEnv(authProfile)); cmd != "" {
 		if err := sleepCtx(ctx, 350*time.Millisecond); err != nil {
 			return paneID, wsID, err

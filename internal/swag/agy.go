@@ -69,19 +69,60 @@ func agyWorkspaces(root string) map[string][]string {
 	return m
 }
 
+func agyConvTimes(transcriptPath string) (born, mod time.Time, ok bool) {
+	dir := filepath.Dir(filepath.Dir(filepath.Dir(transcriptPath)))
+	di, err := os.Stat(dir)
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	born = di.ModTime()
+	if bt := birthTime(di); !bt.IsZero() {
+		born = bt
+	}
+	mod = di.ModTime()
+	if fi, err := os.Stat(transcriptPath); err == nil {
+		mod = fi.ModTime()
+	}
+	return born, mod, true
+}
+
+func agyBornBeforeStart(born, since time.Time) bool {
+	if born.Nanosecond() == 0 {
+		return born.Before(since.Truncate(time.Second))
+	}
+	return born.Before(since)
+}
+
 func (s *Server) guessAgy(brain, pane, cwd string) string {
 	claimed.Lock()
 	defer claimed.Unlock()
+	since, known := s.startedAt(pane)
+	var curPath string
+	var curBorn time.Time
 	for p, owner := range claimed.m {
-		if owner == pane && isFile(p) {
+		if owner != pane {
+			continue
+		}
+		if !isFile(p) {
+			delete(claimed.m, p)
+			continue
+		}
+		born, _, ok := agyConvTimes(p)
+		if known {
+			// Heal any pre-start stale transcript claimed before startedAt became known.
+			if !ok || agyBornBeforeStart(born, since) {
+				delete(claimed.m, p)
+				continue
+			}
 			return p
 		}
+		curPath, curBorn = p, born
+		break
 	}
 	if cwd == "" {
-		return ""
+		return curPath
 	}
 	cwd = strings.TrimSuffix(filepath.Clean(cwd), "/")
-	since, known := s.startedAt(pane)
 	if !known {
 		since = time.Now().Add(-6 * time.Hour)
 	}
@@ -95,7 +136,7 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 	}
 	var cs, recent []cand
 	for _, f := range files {
-		if _, taken := claimed.m[f]; taken {
+		if owner, taken := claimed.m[f]; taken && owner != pane {
 			continue
 		}
 		dir := filepath.Dir(filepath.Dir(filepath.Dir(f)))
@@ -109,23 +150,32 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 		if !match {
 			continue
 		}
-		di, err := os.Stat(dir)
-		if err != nil {
+		born, mod, ok := agyConvTimes(f)
+		if !ok {
 			continue
 		}
-		born := di.ModTime()
-		if bt := birthTime(di); !bt.IsZero() {
-			born = bt
-		}
-		mod := di.ModTime()
-		if fi, err := os.Stat(f); err == nil {
-			mod = fi.ModTime()
-		}
-		if !born.Before(since.Add(-10 * time.Second)) {
+		if !agyBornBeforeStart(born, since) {
 			cs = append(cs, cand{f, born, mod})
 		} else if !known && time.Since(mod) <= 48*time.Hour {
 			recent = append(recent, cand{f, born, mod})
 		}
+	}
+	if curPath != "" {
+		// When start time wasn't known (e.g. after both hub and node restarted),
+		// upgrade to a genuinely newer unclaimed transcript born in this workspace.
+		var newer []cand
+		for _, c := range cs {
+			if c.path != curPath && c.born.After(curBorn.Add(time.Second)) {
+				newer = append(newer, c)
+			}
+		}
+		if len(newer) == 0 {
+			return curPath
+		}
+		sort.Slice(newer, func(i, j int) bool { return newer[i].mod.After(newer[j].mod) })
+		delete(claimed.m, curPath)
+		claimed.m[newer[0].path] = pane
+		return newer[0].path
 	}
 	if len(cs) == 0 {
 		if len(recent) == 0 {
@@ -136,9 +186,9 @@ func (s *Server) guessAgy(brain, pane, cwd string) string {
 		return recent[0].path
 	}
 	if !known {
-		// Launch time is unknown (e.g. pane started via remote Hub or before node
-		// restart); pick the most recently active conversation in this workspace
-		// rather than the earliest stale one from the 6h fallback window.
+		// Launch time is unknown (e.g. pane started before hub/node restart);
+		// pick the most recently active conversation in this workspace rather
+		// than the earliest stale one from the 6h fallback window.
 		sort.Slice(cs, func(i, j int) bool { return cs[i].mod.After(cs[j].mod) })
 		claimed.m[cs[0].path] = pane
 		return cs[0].path
