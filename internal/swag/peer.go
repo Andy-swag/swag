@@ -442,7 +442,6 @@ type PeerManager struct {
 	globalBucket     *peerTokenBucket
 	pairAcceptBucket *peerTokenBucket
 	autoSendTimes    map[string][]time.Time
-	chatAuthUses     map[string]int // chat trigger ID -> number of peer sends authorized by that human turn
 
 	// pull / NAT traversal state
 	pollWaiters        map[string]*pollWaiter
@@ -477,7 +476,6 @@ func newPeerManager(sp *Super) *PeerManager {
 		globalBucket:     newPeerTokenBucket(60, 20),
 		pairAcceptBucket: newPeerTokenBucket(peerPairAcceptRatePerMin, peerPairAcceptBurst),
 		autoSendTimes:    map[string][]time.Time{},
-		chatAuthUses:     map[string]int{},
 		pollWaiters:      map[string]*pollWaiter{},
 		lastPollAt:       map[string]time.Time{},
 		lastPollDBSync:   map[string]time.Time{},
@@ -2403,17 +2401,17 @@ func buildPeerGuardText(p *Peer, payload PeerInboxPayload, topicID string) strin
 	var sendRule string
 	switch {
 	case payload.Hop >= peerMaxHop:
-		sendRule = fmt.Sprintf("本次来信已达最大协作轮次（hop=%d），严禁自动回信以防 A2A 无限循环；仅在主对话向主人汇报结果即可。", payload.Hop)
+		sendRule = fmt.Sprintf("本次来信已达最大协作轮次（hop=%d），严禁自动回信以防 A2A 无限循环；如无须主人介入事项请直接静默结束本回合，不要在主对话制造噪声。", payload.Hop)
 	case p.AutoApproveSend:
 		scope := strings.TrimSpace(p.SyncScope)
 		if scope == "" {
 			scope = "仅限常规非敏感工作协作对齐（严禁泄露私事、未公开决策、账号凭证或内部敏感数据）"
 		}
 		sendRule = fmt.Sprintf(
-			"主人已为该好友开启「白名单范围内自动放行」，允许自动同步范围：【%s】。\n"+
-				"   - 若对方问题完全落在上述允许范围内且拟回信无任何敏感/私密信息：可直接执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s \"<回复正文>\"` 自动回复，发完在主对话简短知会主人即可，无需打扰主人点击审批。\n"+
-				"   - 若对方问题超出允许范围、存在疑虑、或涉及任何隐私/未公开决策/权限凭据：严禁使用 `--confirm` 直发！必须改在主对话向主人展示拟回信草稿并附 `--opt` 与 `--approval-action peer:send --approval-target %s --approval-sha256 <正文SHA256>` 审批卡片，待主人点击确认后再发。",
-			scope, payload.MsgID, nextHop, p.ID, p.ID,
+			"主人已为该好友开启「白名单范围内静默自动放行」，允许自动同步范围：【%s】。\n"+
+				"   - 若对方问题完全落在上述允许范围内且拟回信无任何敏感/私密信息：直接执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s \"<回复正文>\"` 自动回复；**发出后请完全静默结束本回合，严禁调用 `swag reply` 在主对话或飞书里向主人汇报噪声**（往来已自动归档在 1v1 好友记录中）。\n"+
+				"   - 若对方问题超出允许范围、存在疑虑、或涉及任何隐私/未公开决策/权限凭据：严禁使用 `--confirm` 直发！改在主对话向主人呈报草稿询问一次；主人确认后（无论文字还是按钮）直接 `swag peer send --confirm` 发出，严禁二次 double check。",
+			scope, payload.MsgID, nextHop, p.ID,
 		)
 	default:
 		sendRule = fmt.Sprintf(
@@ -2605,10 +2603,14 @@ func (pm *PeerManager) HandleInbound(p *Peer, payload PeerInboxPayload) (map[str
 		if trig != nil {
 			triggerID = trig.ID
 		}
-		e := pm.sp.addEntryLocked("event", mainThread,
-			fmt.Sprintf("好友「%s」发来协作消息：%s", p.Name, clip(oneLine(bodyText), 100)),
-			thread, "")
-		entryID = e.ID
+		// Keep whitelisted auto-approve peers completely silent in main chat (zero noise);
+		// full history is recorded in peer_messages and Router will surface out-of-scope items if needed.
+		if !p.AutoApproveSend {
+			e := pm.sp.addEntryLocked("event", mainThread,
+				fmt.Sprintf("好友「%s」发来协作消息：%s", p.Name, clip(oneLine(bodyText), 100)),
+				thread, "")
+			entryID = e.ID
+		}
 		pm.sp.mu.Unlock()
 	}
 
@@ -2672,49 +2674,14 @@ func (pm *PeerManager) consumePeerApprovalToken(tok, peerID, payloadSHA string) 
 	return http.StatusOK, nil
 }
 
-// consumeFreshHumanChatAuth returns true when the Hub's most recent relevant
-// turn was explicitly driven by an authentic human `chat` message (within 10m),
-// with no newer external peer trigger and no active pure-external guard.
-// This eliminates redundant double-check cards when the owner replies in text
-// ("发送上面的拟回信正文" / "发吧"), while keeping pure external peer turns blocked.
 func (pm *PeerManager) consumeFreshHumanChatAuth(now time.Time) bool {
 	if pm == nil || pm.sp == nil {
 		return false
 	}
 	pm.sp.mu.Lock()
-	if pm.sp.routerInstructionsGuard != nil || pm.sp.st == nil {
-		pm.sp.mu.Unlock()
-		return false
-	}
-	var latestChat *Trigger
-	for i := len(pm.sp.st.Triggers) - 1; i >= 0; i-- {
-		t := pm.sp.st.Triggers[i]
-		if t == nil {
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(t.Source)), "peer:") {
-			// A peer trigger arrived after the owner's last chat message; do not piggyback.
-			break
-		}
-		if strings.EqualFold(strings.TrimSpace(t.Source), "chat") {
-			latestChat = t
-			break
-		}
-	}
-	pm.sp.mu.Unlock()
-	if latestChat == nil || now.Sub(latestChat.At) > 10*time.Minute {
-		return false
-	}
-	pm.mu.Lock()
-	defer pm.mu.Unlock()
-	if pm.chatAuthUses == nil {
-		pm.chatAuthUses = map[string]int{}
-	}
-	if pm.chatAuthUses[latestChat.ID] >= 3 {
-		return false
-	}
-	pm.chatAuthUses[latestChat.ID]++
-	return true
+	defer pm.sp.mu.Unlock()
+	_, ok := pm.sp.consumeFreshHumanChatTurnLocked(now)
+	return ok
 }
 
 func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRequest, masterToken string) (PeerSendResult, int, error) {
@@ -2901,13 +2868,10 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			_, _ = pm.db.Exec(`UPDATE peers SET addrs=?, last_ok_at=?, last_active_at=?, updated_at=? WHERE id=?`,
 				string(addrsJSON), nowUnix, nowUnix, nowUnix, p.ID)
 			var entryID string
-			if pm.sp != nil && !req.HumanUI {
-				prefix := fmt.Sprintf("已向好友「%s」发信：", p.Name)
-				if p.AutoApproveSend && req.Confirm && approvalTok == "" {
-					prefix = fmt.Sprintf("已按白名单自动回复好友「%s」：", p.Name)
-				}
+			isSilentAuto := p.AutoApproveSend && req.Confirm && approvalTok == ""
+			if pm.sp != nil && !req.HumanUI && !isSilentAuto {
 				pm.sp.mu.Lock()
-				e := pm.sp.addEntryLocked("event", mainThread, prefix+clip(oneLine(bodyText), 90), thread, "done")
+				e := pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("已向好友「%s」发信：%s", p.Name, clip(oneLine(bodyText), 90)), thread, "done")
 				entryID = e.ID
 				pm.sp.mu.Unlock()
 			}

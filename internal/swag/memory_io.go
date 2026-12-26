@@ -278,6 +278,7 @@ func (s *Server) extraSuperRoutes(mux *http.ServeMux) {
 	api("POST /api/super/memory/import", s.superMemoryImport)
 	api("POST /api/super/read", s.superReadCursor)
 	api("POST /api/super/handover", s.superHandover)
+	api("POST /api/super/approvals/mint-human", s.superApprovalMintHuman)
 }
 
 func (s *Server) superHandover(w http.ResponseWriter, r *http.Request) {

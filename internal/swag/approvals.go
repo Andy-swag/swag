@@ -43,17 +43,22 @@ type approvalScope struct {
 }
 
 type approvalStore struct {
-	loaded bool
-	byTok  map[string]*approvalToken
-	byEnt  map[string]*approvalToken
+	loaded       bool
+	byTok        map[string]*approvalToken
+	byEnt        map[string]*approvalToken
+	chatMintUses map[string]int
 }
 
 func (sp *Super) ensureApprovalsLocked() *approvalStore {
 	if sp.approvals == nil {
 		sp.approvals = &approvalStore{
-			byTok: map[string]*approvalToken{},
-			byEnt: map[string]*approvalToken{},
+			byTok:        map[string]*approvalToken{},
+			byEnt:        map[string]*approvalToken{},
+			chatMintUses: map[string]int{},
 		}
+	}
+	if sp.approvals.chatMintUses == nil {
+		sp.approvals.chatMintUses = map[string]int{}
 	}
 	if sp.approvals.loaded {
 		return sp.approvals
@@ -277,6 +282,104 @@ func (s *Server) superApprovalConsume(w http.ResponseWriter, r *http.Request) {
 		"action":         rec.Action,
 		"target":         rec.Target,
 		"payload_sha256": rec.PayloadSHA256,
+	})
+}
+
+const humanTurnApprovalWindow = 15 * time.Minute
+
+// consumeFreshHumanChatTurnLocked proves the active Hub turn is grounded in an
+// authentic owner `chat` message (within 15m) with no intervening `timer` or
+// external untrusted trigger (`peer:*`, `webhook:*`). Returns the trigger ID.
+func (sp *Super) consumeFreshHumanChatTurnLocked(now time.Time) (string, bool) {
+	if sp == nil || sp.routerInstructionsGuard != nil || sp.st == nil {
+		return "", false
+	}
+	var latestChat *Trigger
+	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+		t := sp.st.Triggers[i]
+		if t == nil {
+			continue
+		}
+		src := strings.ToLower(strings.TrimSpace(t.Source))
+		switch src {
+		case "chat":
+			latestChat = t
+		case "worker", "system", "router", "":
+			continue
+		default:
+			// Intervening timer, peer:*, or webhook:* trigger stops inheritance.
+			return "", false
+		}
+		if latestChat != nil {
+			break
+		}
+	}
+	if latestChat == nil || now.Sub(latestChat.At) > humanTurnApprovalWindow {
+		return "", false
+	}
+	st := sp.ensureApprovalsLocked()
+	if st.chatMintUses[latestChat.ID] >= 4 {
+		return "", false
+	}
+	st.chatMintUses[latestChat.ID]++
+	return latestChat.ID, true
+}
+
+// superApprovalMintHuman mints a single-use active approval token when the
+// human owner explicitly asked to send in a fresh chat turn, eliminating
+// redundant second-card double-checks for Feishu/peer outbound senders while
+// keeping timers, webhooks, and external peers strictly fail-closed (403).
+func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Action        string `json:"action"`
+		Target        string `json:"target"`
+		PayloadSHA256 string `json:"payload_sha256"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(body.Action))
+	tgt := strings.TrimSpace(body.Target)
+	sha := strings.ToLower(strings.TrimSpace(body.PayloadSHA256))
+	if !approvalActionRe.MatchString(act) || tgt == "" || len(tgt) > 256 || !approvalSHA256Re.MatchString(sha) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "invalid_request", "error": "missing or invalid approval parameters"})
+		return
+	}
+	sp := s.sup
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	now := time.Now()
+	trigID, ok := sp.consumeFreshHumanChatTurnLocked(now)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":    false,
+			"code":  "human_chat_turn_required",
+			"error": "当前不是主人直接发起/确认的对话回合，必须先向主人弹卡片确认一次",
+		})
+		return
+	}
+	st := sp.ensureApprovalsLocked()
+	rec := &approvalToken{
+		Token:         newApprovalTokenString(),
+		EntryID:       "human:" + trigID,
+		Action:        act,
+		Target:        tgt,
+		PayloadSHA256: sha,
+		ApproveOption: "human_chat_turn",
+		Status:        "active",
+		CreatedAt:     now,
+		ActivatedAt:   now,
+		ExpiresAt:     now.Add(5 * time.Minute),
+	}
+	st.byTok[rec.Token] = rec
+	sp.persistApprovalLocked(rec)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"token":          rec.Token,
+		"action":         rec.Action,
+		"target":         rec.Target,
+		"payload_sha256": rec.PayloadSHA256,
+		"trigger_id":     trigID,
 	})
 }
 

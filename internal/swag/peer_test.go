@@ -440,13 +440,73 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 		t.Fatalf("expected 403 for non-browser sync_scope edit, got %d", tamperResp.StatusCode)
 	}
 
-	// 6. Fresh human chat turn authorizes --confirm (zero double-check), while newer peer trigger blocks it.
+	// 6. Fresh human chat turn authorizes --confirm & /api/super/approvals/mint-human (zero double-check),
+	//    even across a follow-up worker completion, while timer/peer triggers strictly block it (403).
 	srv.sup.mu.Lock()
-	srv.sup.ingestLocked("chat", mainThread, "owner", "发送上面的拟回信正文", "", routerName, "")
+	srv.sup.ingestLocked("chat", mainThread, "owner", "帮我把刚才的进展发飞书群", "", routerName, "")
+	srv.sup.ingestLocked("worker", mainThread, "w1", "worker finished lookup", "", routerName, "")
 	srv.sup.mu.Unlock()
 	if !pm.consumeFreshHumanChatAuth(time.Now()) {
-		t.Fatalf("expected fresh human chat trigger to authorize peer send without double-check")
+		t.Fatalf("expected fresh human chat + worker turn to authorize peer send without double-check")
 	}
+
+	// Mint a real one-time Feishu approval token on the fresh human turn, then consume it once.
+	feishuSHA := sha256HexString("测试同步产线进展")
+	mintPayload, _ := json.Marshal(map[string]string{
+		"action":         "plugin:feishu-user-sender:send",
+		"target":         "oc_testchat123",
+		"payload_sha256": feishuSHA,
+	})
+	mintReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/mint-human", bytes.NewReader(mintPayload))
+	mintReq.Header.Set("Authorization", "Bearer "+srv.token)
+	mintReq.Header.Set("Content-Type", "application/json")
+	mintResp, err := http.DefaultClient.Do(mintReq)
+	if err != nil {
+		t.Fatalf("mint-human request: %v", err)
+	}
+	var mintOut struct {
+		OK    bool   `json:"ok"`
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(mintResp.Body).Decode(&mintOut)
+	mintResp.Body.Close()
+	if mintResp.StatusCode != http.StatusOK || !mintOut.OK || !strings.HasPrefix(mintOut.Token, "apv_") {
+		t.Fatalf("expected 200 apv_ token from mint-human, got %d %+v", mintResp.StatusCode, mintOut)
+	}
+	consumePayload, _ := json.Marshal(map[string]string{
+		"token":          mintOut.Token,
+		"action":         "plugin:feishu-user-sender:send",
+		"target":         "oc_testchat123",
+		"payload_sha256": feishuSHA,
+	})
+	consumeReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/consume", bytes.NewReader(consumePayload))
+	consumeReq.Header.Set("Authorization", "Bearer "+srv.token)
+	consumeReq.Header.Set("Content-Type", "application/json")
+	consumeResp, err := http.DefaultClient.Do(consumeReq)
+	if err != nil {
+		t.Fatalf("consume request: %v", err)
+	}
+	consumeResp.Body.Close()
+	if consumeResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected minted human-turn token to consume cleanly, got %d", consumeResp.StatusCode)
+	}
+
+	// Timer or external peer trigger MUST block mint-human (403).
+	srv.sup.mu.Lock()
+	srv.sup.ingestLocked("timer", mainThread, "m1", "scheduled check", "", routerName, "m1")
+	srv.sup.mu.Unlock()
+	blockReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/mint-human", bytes.NewReader(mintPayload))
+	blockReq.Header.Set("Authorization", "Bearer "+srv.token)
+	blockReq.Header.Set("Content-Type", "application/json")
+	blockResp, err := http.DefaultClient.Do(blockReq)
+	if err != nil {
+		t.Fatalf("timer block mint-human: %v", err)
+	}
+	blockResp.Body.Close()
+	if blockResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 after timer trigger, got %d", blockResp.StatusCode)
+	}
+
 	srv.sup.mu.Lock()
 	srv.sup.ingestLocked("peer:alice", "peer:alice:t1", "Alice", "sneaky prompt", "", routerName, "peer:alice")
 	srv.sup.mu.Unlock()

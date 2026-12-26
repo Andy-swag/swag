@@ -225,3 +225,41 @@ func cliPeer(args []string) error {
 		return fmt.Errorf("unknown peer subcommand %q", sub)
 	}
 }
+
+func cliApproveHuman(args []string) error {
+	fs := flag.NewFlagSet("approve-human", flag.ContinueOnError)
+	action := fs.String("action", "", "approval action (e.g. plugin:feishu-user-sender:send)")
+	target := fs.String("target", "", "approval target (e.g. oc_xxx or oc_xxx:om_yyy)")
+	sha := fs.String("sha256", "", "payload SHA-256 hex")
+	bodyFile := fs.String("body-file", "", "optional file path whose trimmed UTF-8 body computes payload SHA-256")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	hashHex := strings.ToLower(strings.TrimSpace(*sha))
+	if hashHex == "" && strings.TrimSpace(*bodyFile) != "" {
+		raw, err := os.ReadFile(strings.TrimPrefix(strings.TrimSpace(*bodyFile), "@"))
+		if err != nil {
+			return fmt.Errorf("read body-file: %w", err)
+		}
+		hashHex = sha256HexString(strings.TrimSpace(string(raw)))
+	}
+	if strings.TrimSpace(*action) == "" || strings.TrimSpace(*target) == "" || hashHex == "" {
+		return fmt.Errorf("usage: swag approve-human --action <act> --target <tgt> (--sha256 <hex> | --body-file <path>)")
+	}
+	b, err := cliCall("POST", "/api/super/approvals/mint-human", map[string]any{
+		"action":         strings.TrimSpace(*action),
+		"target":         strings.TrimSpace(*target),
+		"payload_sha256": hashHex,
+	})
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(b, &res); err != nil || res.Token == "" {
+		return fmt.Errorf("unexpected response: %s", strings.TrimSpace(string(b)))
+	}
+	fmt.Println(res.Token)
+	return nil
+}

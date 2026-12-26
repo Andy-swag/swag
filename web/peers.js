@@ -264,7 +264,7 @@
     if (!sub || !badge || !state) return;
     const sum = state.summary || {};
     const pendingIn = sum.pending_incoming || 0;
-    const unreadPeers = (state.peers || []).filter((p) => isPeerUnread(p)).length;
+    const unreadPeers = (state.peers || []).filter((p) => !p.auto_approve_send && isPeerUnread(p)).length;
     if (pendingIn > 0) {
       badge.textContent = String(pendingIn);
       badge.hidden = false;
