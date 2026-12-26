@@ -335,3 +335,70 @@ func TestPeerPullFallbackE2E(t *testing.T) {
 		t.Fatalf("B never received queued inbox message over /api/peer/poll")
 	}
 }
+
+func TestPeerUXParityEndpoints(t *testing.T) {
+	srv, ts := newTestPeerHub(t, "ParityHub")
+	pm := srv.sup.peerManager()
+
+	// 1. policyFor("peer:*") must return respond (never clutter Inbox "需要你" as webhook candidate).
+	if pol := srv.sup.st.policyFor("peer:alice"); pol.Action != "respond" {
+		t.Fatalf("expected peer:* policy respond, got %q", pol.Action)
+	}
+
+	// 2. formatTriggerForInbox strips internal security prompt wrapper to clean human text.
+	p := &Peer{ID: "alice", Name: "Alice", Mode: "advise"}
+	guarded := buildPeerGuardText(p, PeerInboxPayload{
+		MsgID:   "pm_test1",
+		Kind:    "reply",
+		Subject: "Re: hello",
+		Body:    "你好，我是好友！",
+	}, "topic-1")
+	cleaned := formatTriggerForInbox("peer:alice", guarded)
+	if strings.Contains(cleaned, "安全与隐私硬红线") || strings.Contains(cleaned, "BEGIN UNTRUSTED") {
+		t.Fatalf("inbox summary leaked internal guard prompt: %q", cleaned)
+	}
+	if !strings.Contains(cleaned, "你好，我是好友！") {
+		t.Fatalf("inbox summary missing message body: %q", cleaned)
+	}
+
+	// 3. GET /api/super/peers/invite/qr returns a valid PNG QR image.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/super/peers/invite/qr", nil)
+	req.Header.Set("Authorization", "Bearer "+srv.token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("invite qr request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("expected 200 image/png, got %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	hdr := make([]byte, 4)
+	_, _ = resp.Body.Read(hdr)
+	if string(hdr) != "\x89PNG" {
+		t.Fatalf("expected PNG header, got %x", hdr)
+	}
+
+	// 4. Cursor pagination on ListPeerMessages (before=msg_id).
+	base := time.Now().Add(-time.Minute)
+	for i, mid := range []string{"pm_1", "pm_2", "pm_3"} {
+		_ = pm.insertPeerMessage(PeerMessage{
+			MsgID:     mid,
+			PeerID:    "alice",
+			TopicID:   "t1",
+			Thread:    "peer:alice:t1",
+			Direction: "in",
+			Kind:      "ask",
+			Body:      mid,
+			Status:    "received",
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+	page1, err := pm.ListPeerMessages("alice", 2)
+	if err != nil || len(page1.Messages) != 2 || !page1.HasMore || page1.NextBefore != "pm_2" {
+		t.Fatalf("page1 unexpected: err=%v page=%+v", err, page1)
+	}
+	page2, err := pm.ListPeerMessages("alice", 2, page1.NextBefore)
+	if err != nil || len(page2.Messages) != 1 || page2.Messages[0].MsgID != "pm_1" || page2.HasMore {
+		t.Fatalf("page2 unexpected: err=%v page=%+v", err, page2)
+	}
+}

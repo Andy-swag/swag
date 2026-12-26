@@ -2869,7 +2869,40 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 当前不在线（已探测 %d 个地址）：%v", p.Name, len(p.Addrs), lastDialErr)
 }
 
-func (pm *PeerManager) ListPeerMessages(peerID string, limit int) (*PeerMessagesPage, error) {
+func formatTriggerForInbox(source, text string) string {
+	if !strings.HasPrefix(source, "peer:") {
+		return text
+	}
+	const startMarker = "--- BEGIN UNTRUSTED PEER MESSAGE"
+	const endMarker = "--- END UNTRUSTED PEER MESSAGE ---"
+	sIdx := strings.Index(text, startMarker)
+	if sIdx < 0 {
+		return text
+	}
+	nl := strings.IndexByte(text[sIdx:], '\n')
+	if nl < 0 {
+		return text
+	}
+	bodyPart := text[sIdx+nl+1:]
+	if eIdx := strings.Index(bodyPart, endMarker); eIdx >= 0 {
+		bodyPart = bodyPart[:eIdx]
+	}
+	bodyPart = strings.TrimSpace(bodyPart)
+	var subject string
+	for _, ln := range strings.Split(text[:sIdx], "\n") {
+		if strings.HasPrefix(ln, "主题：") {
+			subject = strings.TrimSpace(strings.TrimPrefix(ln, "主题："))
+			break
+		}
+	}
+	peerLabel := strings.TrimPrefix(source, "peer:")
+	if subject != "" && subject != bodyPart && !strings.HasPrefix(bodyPart, subject) {
+		return fmt.Sprintf("好友「%s」：%s\n%s", peerLabel, subject, bodyPart)
+	}
+	return fmt.Sprintf("好友「%s」：%s", peerLabel, bodyPart)
+}
+
+func (pm *PeerManager) ListPeerMessages(peerID string, limit int, beforeMsgID ...string) (*PeerMessagesPage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -2886,11 +2919,33 @@ func (pm *PeerManager) ListPeerMessages(peerID string, limit int) (*PeerMessages
 	}
 	var total int
 	_ = pm.db.QueryRow(`SELECT COUNT(*) FROM peer_messages WHERE peer_id = ?`, peerID).Scan(&total)
-	rows, err := pm.db.Query(`
-		SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at
-		FROM peer_messages WHERE peer_id = ? ORDER BY created_at DESC LIMIT ?`, peerID, limit+1)
-	if err != nil {
-		return nil, err
+
+	before := ""
+	if len(beforeMsgID) > 0 {
+		before = strings.TrimSpace(beforeMsgID[0])
+	}
+	var rows *sql.Rows
+	if before != "" {
+		var anchorRowID int64
+		var anchorAt int64
+		if err := pm.db.QueryRow(`SELECT rowid, created_at FROM peer_messages WHERE peer_id = ? AND msg_id = ?`, peerID, before).Scan(&anchorRowID, &anchorAt); err == nil {
+			rows, err = pm.db.Query(`
+				SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at
+				FROM peer_messages
+				WHERE peer_id = ? AND (created_at < ? OR (created_at = ? AND rowid < ?))
+				ORDER BY created_at DESC, rowid DESC LIMIT ?`, peerID, anchorAt, anchorAt, anchorRowID, limit+1)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if rows == nil {
+		rows, err = pm.db.Query(`
+			SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at
+			FROM peer_messages WHERE peer_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, peerID, limit+1)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 	list := make([]PeerMessage, 0, limit)

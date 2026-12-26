@@ -381,7 +381,7 @@ func (st *State) trigger(id string) *Trigger {
 }
 
 func (st *State) policyFor(source string) Policy {
-	if source == "chat" || source == "worker" || source == "timer" || source == "system" || source == "router" {
+	if source == "chat" || source == "worker" || source == "timer" || source == "system" || source == "router" || strings.HasPrefix(source, "peer:") {
 		return Policy{Source: source, Action: "respond"}
 	}
 	var wildcard *Policy

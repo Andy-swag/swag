@@ -634,7 +634,7 @@ func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {
 	out := make([]*Trigger, 0, len(ts))
 	for i := len(ts) - 1; i >= 0; i-- {
 		cp := *ts[i]
-		cp.Text = clip(cp.Text, 2400)
+		cp.Text = clip(formatTriggerForInbox(cp.Source, cp.Text), 2400)
 		out = append(out, &cp)
 	}
 	activeWorkers := map[string]map[string]string{}

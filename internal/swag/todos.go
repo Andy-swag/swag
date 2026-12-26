@@ -173,7 +173,7 @@ func (sp *Super) inboxNeedReasonsLocked(now time.Time) map[string]string {
 		switch {
 		case t.Status == "queued" && sp.st.Settings.Paused:
 			out[t.ID] = "自动化已暂停，排队等待处理"
-		case t.Action == "candidate":
+		case t.Action == "candidate" && !strings.HasPrefix(t.Source, "peer:"):
 			out[t.ID] = "外部事件，等你决定"
 		case w != nil && w.Status == "blocked" && isBlockedTriggerText(low):
 			out[t.ID] = "当前阻塞中，需去终端确认"

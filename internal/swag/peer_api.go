@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 type peerCtxKey struct{}
@@ -42,6 +44,7 @@ func (s *Server) peerRoutes(mux *http.ServeMux) {
 	api("GET /api/super/peers", s.superPeersList)
 	api("POST /api/super/peers/settings", s.superPeersSettings)
 	api("POST /api/super/peers/invite", s.superPeersInvite)
+	api("GET /api/super/peers/invite/qr", s.superPeersInviteQR)
 	api("POST /api/super/peers/pair", s.superPeersPair)
 	api("POST /api/super/peers/{id}/approve", s.superPeersApprove)
 	api("POST /api/super/peers/{id}/reject", s.superPeersReject)
@@ -546,9 +549,37 @@ func (s *Server) superPeersSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) superPeersInviteQR(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	res, err := pm.CreateInvite("", s.peerAddrs(r), false)
+	if err != nil {
+		writePeerErrorJSON(w, http.StatusBadRequest, err)
+		return
+	}
+	target := res.JoinURL
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "code") {
+		target = res.InviteCode
+	}
+	png, err := qrcode.Encode(target, qrcode.Medium, 512)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "qr encode failed"})
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(png)
+}
+
 func (s *Server) superPeersMessages(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	page, err := s.sup.peerManager().ListPeerMessages(r.PathValue("id"), limit)
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	before := strings.TrimSpace(q.Get("before"))
+	page, err := s.sup.peerManager().ListPeerMessages(r.PathValue("id"), limit, before)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
