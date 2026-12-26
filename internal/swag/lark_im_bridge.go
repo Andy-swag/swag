@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	larkDirectReplyWindow = 15 * time.Minute
+	larkDirectReplyWindow = 45 * time.Minute
 	larkDirectNotifyPace  = 2 * time.Second
 )
 

@@ -95,4 +95,23 @@ func TestLarkInboundEndpointDedupAndFastReplyWindow(t *testing.T) {
 	if trigCount2 != trigCount1 {
 		t.Fatalf("duplicate message_id created extra trigger (%d -> %d)", trigCount1, trigCount2)
 	}
+
+	// Verify quiet mode still enqueues plain Swag replies during active Feishu DM window.
+	srv.sup.mu.Lock()
+	srv.sup.st.Settings.NotifyLark = true
+	srv.sup.st.Settings.NotifyLevel = "quiet"
+	srv.sup.notifyBuf = nil
+	srv.sup.queueNotifyLocked("swag", "已查清改写池状态", "", nil, false)
+	gotActive := len(srv.sup.notifyBuf)
+	larkDirectReplyUntil.Store(0)
+	srv.sup.notifyBuf = nil
+	srv.sup.queueNotifyLocked("swag", "普通安静消息", "", nil, false)
+	gotQuiet := len(srv.sup.notifyBuf)
+	srv.sup.mu.Unlock()
+	if gotActive != 1 {
+		t.Fatalf("expected plain swag reply enqueued during active Feishu DM window, got %d", gotActive)
+	}
+	if gotQuiet != 0 {
+		t.Fatalf("expected plain swag reply suppressed in quiet mode outside Feishu DM window, got %d", gotQuiet)
+	}
 }

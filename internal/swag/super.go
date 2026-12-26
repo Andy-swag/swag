@@ -1413,7 +1413,7 @@ func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check boo
 	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark {
 		return
 	}
-	if sp.st.Settings.NotifyLevel == "quiet" && role == "swag" && len(opts) == 0 && !check {
+	if sp.st.Settings.NotifyLevel == "quiet" && role == "swag" && len(opts) == 0 && !check && !larkDirectReplyActive(time.Now()) {
 		return
 	}
 	sp.notifyBuf = append(sp.notifyBuf, notice{tone: tone, text: text, re: re, options: opts, check: check})
