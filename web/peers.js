@@ -17,6 +17,20 @@
     handoff: "交接",
     ack: "已读",
   };
+  const SCOPE_PRESETS = [
+    {
+      label: "仅同步产线进展",
+      text: "仅允许自动同步产线相关进展、批次状态与公开排障结论；涉及个人私事、未公开决策、内部敏感指标或凭证密钥一律暂停直发并弹审批卡",
+    },
+    {
+      label: "仅同步接口与排期",
+      text: "仅允许自动同步公开接口定义、协作排期与进展对齐；超出范围的话题一律弹审批卡",
+    },
+    {
+      label: "常规非敏感协作",
+      text: "允许自动回复常规非敏感工作协作与问候；涉及私密信息、账号权限、财务人事或未公开数据一律弹审批卡",
+    },
+  ];
 
   let state = null;
   let inviteCard = null;
@@ -488,8 +502,10 @@
                       ${statusBadgeHTML(p)}
                       <span class="peer-pill mode">${esc(MODE_LABEL[p.mode] || p.mode)}</span>
                       ${p.auto_approve_send
-                        ? `<span class="peer-pill warn">免确认直发</span>`
-                        : `<span class="peer-pill shield">发信需你确认</span>`}
+                        ? (p.sync_scope
+                          ? `<span class="peer-pill auto" title="${esc(p.sync_scope)}">白名单自动放行</span>`
+                          : `<span class="peer-pill warn">免确认直发</span>`)
+                        : `<span class="peer-pill shield">逐条确认</span>`}
                       ${unread ? `<span class="peer-pill unread-pill">新消息</span>` : ""}
                     </div>
                     ${p.note ? `<div class="peer-note">${esc(p.note)}</div>` : ""}
@@ -511,21 +527,28 @@
                     </select>
                   </div>
                   <div class="peer-drawer-row">
-                    <span>隐私边界备注（仅本地可见，自动提醒 Swag）</span>
+                    <span>好友备注（仅本地可见）</span>
                     <div class="peer-note-edit">
-                      <input type="text" data-note-input="${esc(p.id)}" value="${esc(p.note || "")}" maxlength="200" placeholder="例如：仅同步接口排期，不透露内部指标与个人日程">
+                      <input type="text" data-note-input="${esc(p.id)}" value="${esc(p.note || "")}" maxlength="200" placeholder="例如：哪位同事的 Agent / 协作关系">
                       <button type="button" class="btn sm" data-act="save-note" data-id="${esc(p.id)}">保存</button>
                     </div>
                   </div>
-                  <div class="peer-drawer-row">
-                    <div>
-                      <div>发信免确认（仅限网页端由主人手动开关）</div>
-                      <div class="peer-sub">关闭时，Swag 每次拟回复都必须弹审批卡片，等你逐条过目点击确认后才发出</div>
+                  <div class="peer-scope-box">
+                    <div class="peer-scope-head">
+                      <span>A2A 白名单自动放行（仅限网页端由你修改）</span>
+                      <label class="peer-switch">
+                        <input type="checkbox" data-scope-auto="${esc(p.id)}" ${p.auto_approve_send ? "checked" : ""}>
+                        <span>${p.auto_approve_send ? "白名单内免确认直发" : "全部逐条人工确认"}</span>
+                      </label>
                     </div>
-                    <label class="peer-switch">
-                      <input type="checkbox" data-act="toggle-auto" data-id="${esc(p.id)}" ${p.auto_approve_send ? "checked" : ""}>
-                      <span>${p.auto_approve_send ? "已开启" : "已关闭（推荐）"}</span>
-                    </label>
+                    <div class="peer-scope-presets">
+                      ${SCOPE_PRESETS.map((pr, idx) => `<button type="button" class="peer-chip-btn" data-act="apply-scope-preset" data-id="${esc(p.id)}" data-preset="${idx}">+ ${esc(pr.label)}</button>`).join("")}
+                    </div>
+                    <textarea class="peer-scope-input" rows="2" maxlength="400" data-scope-input="${esc(p.id)}" placeholder="填写允许自动同步的话题范围（例如：仅同步产线相关进展；超出范围或涉及隐私一律弹审批卡）">${esc(p.sync_scope || "")}</textarea>
+                    <div class="peer-scope-foot">
+                      <span class="peer-sub">命中白名单且无敏感信息 → 自动回复并留回执；超出范围或拿不准 → 自动退回审批卡</span>
+                      <button type="button" class="btn primary sm" data-act="save-scope" data-id="${esc(p.id)}">保存白名单与开关</button>
+                    </div>
                   </div>
                   <div class="peer-drawer-foot">
                     ${p.status === "active" || p.status === "paused" ? `
@@ -675,7 +698,7 @@
             ${avatarHTML(p, "sm")}
             <div>
               <h2>${esc(p?.name || activeChatPeerId)}</h2>
-              <div class="peer-sub">${esc(MODE_LABEL[p?.mode] || "只读咨询")} · ${p?.auto_approve_send ? "免确认直发" : "AI 回信需你确认"}</div>
+              <div class="peer-sub">${esc(MODE_LABEL[p?.mode] || "只读咨询")} · ${p?.auto_approve_send ? (p?.sync_scope ? "白名单自动放行" : "免确认直发") : "AI 回信需你确认"}</div>
             </div>
           </div>
           <div class="peers-head-right">
@@ -893,8 +916,34 @@
         if (act === "save-note" && id) {
           const note = $(`[data-note-input="${CSS.escape(id)}"]`, dlg)?.value || "";
           await api("PATCH", `/api/super/peers/${encodeURIComponent(id)}`, { note });
-          showBanner("ok", "隐私备注已保存");
+          showBanner("ok", "好友备注已保存");
           await refreshState(true);
+          return;
+        }
+        if (act === "apply-scope-preset" && id) {
+          const preset = SCOPE_PRESETS[Number(el.dataset.preset)];
+          const ta = $(`[data-scope-input="${CSS.escape(id)}"]`, dlg);
+          const cb = $(`[data-scope-auto="${CSS.escape(id)}"]`, dlg);
+          if (preset && ta) {
+            ta.value = preset.text;
+            if (cb) cb.checked = true;
+            ta.focus();
+          }
+          return;
+        }
+        if (act === "save-scope" && id) {
+          const scope = ($(`[data-scope-input="${CSS.escape(id)}"]`, dlg)?.value || "").trim();
+          const auto = !!$(`[data-scope-auto="${CSS.escape(id)}"]`, dlg)?.checked;
+          if (auto && !scope && !confirm("当前未填写白名单范围，开启后将按「常规非敏感协作」自动回复（仍受防密钥泄露与 5 分钟 12 次频控保护）。建议先点上方快捷模板填写范围，仍要继续开启吗？")) {
+            return;
+          }
+          await api("PATCH", `/api/super/peers/${encodeURIComponent(id)}`, {
+            auto_approve_send: auto,
+            sync_scope: scope,
+          }, { "X-Swag-Peer-UI": "toggle-auto-approve" });
+          showBanner("ok", auto ? "已开启「白名单范围内自动放行」，超范围仍会弹审批卡" : "已保存白名单并设为「全部逐条人工确认」");
+          await refreshState(true);
+          renderModal();
           return;
         }
         if (act === "toggle-pause" && id) {

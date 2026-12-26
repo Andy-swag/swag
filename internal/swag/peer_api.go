@@ -489,14 +489,15 @@ func (s *Server) superPeersUpdate(w http.ResponseWriter, r *http.Request) {
 		Note            *string   `json:"note"`
 		Addrs           *[]string `json:"addrs"`
 		AutoApproveSend *bool     `json:"auto_approve_send"`
+		SyncScope       *string   `json:"sync_scope"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.AutoApproveSend != nil && !s.isHumanBrowserSession(r, peerUIActionToggleAuto) {
+	if (body.AutoApproveSend != nil || body.SyncScope != nil) && !s.isHumanBrowserSession(r, peerUIActionToggleAuto) {
 		writePeerErrorJSON(w, http.StatusForbidden, &peerCodedError{
 			code: peerErrCodeHumanUI,
-			msg:  "仅允许在 Swag 网页端由主人手动切换「发信免确认」开关，禁止通过 CLI、Worker 或脚本修改",
+			msg:  "仅允许在 Swag 网页端由主人手动修改「自动放行开关与共享白名单」，禁止通过 CLI、Worker 或脚本修改",
 		})
 		return
 	}
@@ -507,6 +508,7 @@ func (s *Server) superPeersUpdate(w http.ResponseWriter, r *http.Request) {
 		Note:            body.Note,
 		Addrs:           body.Addrs,
 		AutoApproveSend: body.AutoApproveSend,
+		SyncScope:       body.SyncScope,
 	})
 	if err != nil {
 		writePeerErrorJSON(w, code, err)

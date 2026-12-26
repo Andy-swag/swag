@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS peers    (
 	link_mode TEXT NOT NULL DEFAULT 'direct',
 	inbound_hash TEXT NOT NULL DEFAULT '',
 	auto_approve_send INTEGER NOT NULL DEFAULT 0,
+	sync_scope TEXT NOT NULL DEFAULT '',
 	protocol_ver INTEGER NOT NULL DEFAULT 2,
 	last_ok_at INTEGER NOT NULL DEFAULT 0,
 	last_active_at INTEGER NOT NULL DEFAULT 0,

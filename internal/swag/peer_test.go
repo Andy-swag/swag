@@ -401,4 +401,42 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 	if err != nil || len(page2.Messages) != 1 || page2.Messages[0].MsgID != "pm_1" || page2.HasMore {
 		t.Fatalf("page2 unexpected: err=%v page=%+v", err, page2)
 	}
+
+	// 5. Scoped auto-approve prompt + API bearer block on sync_scope tampering.
+	scopedPeer := &Peer{
+		ID:              "alice",
+		Name:            "Alice",
+		Mode:            "advise",
+		AutoApproveSend: true,
+		SyncScope:       "仅允许自动同步产线进展",
+	}
+	scopedPrompt := buildPeerGuardText(scopedPeer, PeerInboxPayload{
+		MsgID: "pm_scope1",
+		Kind:  "ask",
+		Body:  "产线跑完了吗？",
+		Hop:   0,
+	}, "topic-p")
+	if !strings.Contains(scopedPrompt, "仅允许自动同步产线进展") || !strings.Contains(scopedPrompt, "swag peer send --confirm") {
+		t.Fatalf("scoped auto-approve prompt missing allowlist or confirm command: %q", scopedPrompt)
+	}
+	hopLimitPrompt := buildPeerGuardText(scopedPeer, PeerInboxPayload{
+		MsgID: "pm_scope2",
+		Kind:  "reply",
+		Body:  "ok",
+		Hop:   peerMaxHop,
+	}, "topic-p")
+	if !strings.Contains(hopLimitPrompt, "最大协作轮次") || strings.Contains(hopLimitPrompt, "swag peer send --confirm") {
+		t.Fatalf("hop limit must forbid auto-reply: %q", hopLimitPrompt)
+	}
+	tamperReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/super/peers/alice", bytes.NewBufferString(`{"sync_scope":"all"}`))
+	tamperReq.Header.Set("Authorization", "Bearer "+srv.token)
+	tamperReq.Header.Set("Content-Type", "application/json")
+	tamperResp, err := http.DefaultClient.Do(tamperReq)
+	if err != nil {
+		t.Fatalf("tamper sync_scope request: %v", err)
+	}
+	tamperResp.Body.Close()
+	if tamperResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-browser sync_scope edit, got %d", tamperResp.StatusCode)
+	}
 }
