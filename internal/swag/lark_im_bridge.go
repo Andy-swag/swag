@@ -143,7 +143,7 @@ func isAllowedOwnerLarkDM(ev larkIMEvent, ownerOpenID string) bool {
 
 // shouldRunLarkIMConsumer ensures only the Hub's active Lark host consumes
 // im.message.receive_v1 when multiple nodes have lark-cli installed.
-func (s *Server) shouldRunLarkIMConsumer(ctx context.Context, hubBase string) bool {
+func (s *Server) shouldRunLarkIMConsumer(ctx context.Context, hubBase, nodeName string) bool {
 	if !s.node {
 		return true
 	}
@@ -181,15 +181,16 @@ func (s *Server) shouldRunLarkIMConsumer(ctx context.Context, hubBase string) bo
 	if !st.Ready || st.Via == "" {
 		return false
 	}
-	myName := ""
-	if s.herdr != nil && s.herdr.local != nil {
+	myName := strings.TrimSpace(nodeName)
+	if myName == "" && s.herdr != nil && s.herdr.local != nil {
 		myName = strings.TrimSpace(s.herdr.local.Name)
 	}
 	return myName != "" && strings.EqualFold(strings.TrimSpace(st.Via), myName)
 }
 
-func (s *Server) startLarkIMReceiveLoop(ctx context.Context, hubBase string) {
+func (s *Server) startLarkIMReceiveLoop(ctx context.Context, hubBase, nodeName string) {
 	backoff := 5 * time.Second
+	standbyWait := 10 * time.Second
 	for ctx.Err() == nil {
 		bin, ownerOpenID, _, problem := lark.get(false)
 		if problem != "" || bin == "" || ownerOpenID == "" {
@@ -199,13 +200,17 @@ func (s *Server) startLarkIMReceiveLoop(ctx context.Context, hubBase string) {
 			}
 			continue
 		}
-		if !s.shouldRunLarkIMConsumer(ctx, hubBase) {
+		if !s.shouldRunLarkIMConsumer(ctx, hubBase, nodeName) {
 			larkIMActive.Store(false)
-			if sleepCtx(ctx, 2*time.Minute) != nil {
+			if sleepCtx(ctx, standbyWait) != nil {
 				return
+			}
+			if standbyWait < 2*time.Minute {
+				standbyWait *= 2
 			}
 			continue
 		}
+		standbyWait = 10 * time.Second
 		started := time.Now()
 		err := s.runLarkIMConsumer(ctx, bin, ownerOpenID, hubBase)
 		larkIMActive.Store(false)
