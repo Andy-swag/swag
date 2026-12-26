@@ -82,6 +82,8 @@ type Entry struct {
 	Options []string `json:"options,omitempty"`
 	// Marked by Swag (--check) when a reply without options still awaits the human's review or action.
 	Check bool `json:"check,omitempty"`
+	// Optional inline follow-up prediction (--suggest) accepted via Tab when visible.
+	Suggest string `json:"suggest,omitempty"`
 }
 
 // SearchHit is one matched user/swag message in a conversation search.
@@ -192,7 +194,8 @@ type Settings struct {
 
 	// Multi-machine control plane extensions (v0.2):
 	// RouterMachine: "" = hub; or node name/id (auto-falls back to hub if offline).
-	RouterMachine     string `json:"router_machine,omitempty"`
+	RouterMachine       string         `json:"router_machine,omitempty"`
+	EngineMaxConcurrent map[string]int `json:"engine_max_concurrent,omitempty"`
 	RouterAuthProfile string `json:"router_auth_profile,omitempty"`
 	WorkerAuthProfile string `json:"worker_auth_profile,omitempty"`
 	// DreamMachine: "" = hub; or node name/id (e.g. gpu-node-1) where Dream runs.

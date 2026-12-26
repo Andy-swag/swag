@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +172,7 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	var opts flagList
 	fs.Var(&opts, "opt", "quick-reply choice button for the human (repeatable)")
 	check := fs.Bool("check", false, "mark as needing the human's review or action (without --opt)")
+	suggest := fs.String("suggest", "", "optional follow-up prediction rendered inline below the reply (accepted via Tab)")
 	appAct := fs.String("approval-action", "", "bind an approval action namespace to this reply")
 	appTgt := fs.String("approval-target", "", "bind an approval target to this reply")
 	appSHA := fs.String("approval-sha256", "", "bind a payload sha256 to this reply")
@@ -195,6 +197,9 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	}
 	if *check {
 		body["check"] = true
+	}
+	if strings.TrimSpace(*suggest) != "" {
+		body["suggest"] = *suggest
 	}
 	if *appAct != "" {
 		body["approval_action"] = *appAct
@@ -376,12 +381,13 @@ func by() string {
 func cliSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	thread := fs.String("thread", "", "thread (default: the worker's)")
+	interrupt := fs.Bool("interrupt", false, "send Escape to interrupt a busy worker before delivering this message")
 	fs.Parse(args)
 	if fs.NArg() < 2 {
-		return fmt.Errorf("usage: swag send <worker> <text>")
+		return fmt.Errorf("usage: swag send [--interrupt] <worker> <text>")
 	}
 	to := fs.Arg(0)
-	b, err := cliCall("POST", "/api/super/send", map[string]any{"to": to, "text": strings.Join(fs.Args()[1:], " "), "thread": *thread})
+	b, err := cliCall("POST", "/api/super/send", map[string]any{"to": to, "text": strings.Join(fs.Args()[1:], " "), "thread": *thread, "interrupt": *interrupt})
 	if err == nil {
 		printResult(b)
 	}
@@ -441,10 +447,17 @@ func cliAnswer(args []string) error {
 }
 
 func cliShow(args []string) error {
-	if len(args) != 1 {
-		return fmt.Errorf("usage: swag show <trigger-id | thread | worker>")
+	fs := flag.NewFlagSet("show", flag.ExitOnError)
+	source := fs.String("source", "", "optional source (e.g. transcript for live worker transcript tail)")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: swag show [--source transcript] <trigger-id | thread | worker>")
 	}
-	b, err := cliCall("GET", "/api/super/show/"+args[0], nil)
+	path := "/api/super/show/" + fs.Arg(0)
+	if strings.TrimSpace(*source) != "" {
+		path += "?source=" + url.QueryEscape(strings.TrimSpace(*source))
+	}
+	b, err := cliCall("GET", path, nil)
 	if err == nil {
 		os.Stdout.Write(b)
 	}

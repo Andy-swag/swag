@@ -202,6 +202,7 @@ This turn is for the files alone: edit them, then stop. Your next session handle
 		}
 		return ""
 	}())
+	sp.snapshotMemoryHistory(ctx, "pre-handover")
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
 	}
@@ -248,6 +249,7 @@ func (sp *Super) StartHandover(ctx context.Context) error {
 		kind = "agy"
 	}
 	prompt := fmt.Sprintf(`[swag] Manual handover requested by the human. Swag will restart you in a fresh session as soon as you finish this. Update memory/ (instructions.md, open tasks/, notes/ + notes/index.md; keep up-front files under ~%d KB) with anything worth keeping, then stop.`, upFrontBudget/1024)
+	sp.snapshotMemoryHistory(ctx, "pre-manual-handover")
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
 	}
@@ -268,6 +270,7 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	}
 	sp.s.remember(e)
 	sp.PullRemoteRouterMemory(ctx, true)
+	sp.snapshotMemoryHistory(ctx, "post-handover")
 	if err := sp.RestartRouter(ctx); err != nil {
 		log.Printf("handover restart: %v", err)
 	}

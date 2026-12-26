@@ -47,7 +47,9 @@ type Super struct {
 	routerAskedAt   time.Time // last delivery to the router not yet followed by a reply or check
 	routerRetries   int       // turns in a row that ended on an API error, each retried
 	routerNudged    bool      // the watchdog interrupted this turn once already
-	routerUsage     ctxUsage
+	routerUsage             ctxUsage
+	routerInstructionsGuard *instructionsGuardSnapshot
+	instructionsGuardGen    uint64
 	// The model and effort the running router was launched with (unknown after a hub restart).
 	routerRun    *[2]string
 	routerPlugin *pluginRouterState
@@ -575,13 +577,19 @@ func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
 	sp.mu.Lock()
 	fresh := target == routerName && sp.routerFresh
 	words := sp.st.Settings.ReplyChars
+	startNewTurn := target == routerName && sp.routerAskedAt.IsZero()
+	guardGen := sp.instructionsGuardGen
 	sp.mu.Unlock()
 
+	var preGuard *instructionsGuardSnapshot
+	if target == routerName && startNewTurn {
+		preGuard = sp.captureInstructionsGuardSnapshot(list, time.Now())
+	}
 	sessionStart := ""
 	if fresh {
 		sessionStart = sp.sessionStart()
 	}
-	err := sp.promptWithStaleFallback(ctx, target, formatDeliveryPrompt(target, sessionStart, list, words))
+	err := sp.promptWithResilientRetry(ctx, target, formatDeliveryPrompt(target, sessionStart, list, words))
 	var he *HerdrError
 	if err != nil && errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 		return
@@ -595,8 +603,11 @@ func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
 	if fresh {
 		sp.routerFresh = false
 	}
-	if target == routerName && sp.routerAskedAt.IsZero() {
-		sp.routerAskedAt = time.Now() // a message mid-turn keeps the turn's start
+	if target == routerName {
+		if sp.routerAskedAt.IsZero() {
+			sp.routerAskedAt = time.Now()
+		}
+		sp.updateInstructionsGuardLocked(list, startNewTurn, preGuard, guardGen)
 	}
 	for _, t := range list {
 		t.Targets = remove(t.Targets, target)
@@ -871,6 +882,7 @@ func (sp *Super) RestartRouter(ctx context.Context) error {
 	sp.routerNudged = false
 	sp.routerRetries = 0
 	sp.mu.Unlock()
+	sp.verifyInstructionsGuard(true)
 	sp.ensureRouter(ctx)
 	return nil
 }
@@ -1091,6 +1103,10 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		return nil, nil, fmt.Errorf("%s has no %s installed (it has: %s); pick another computer or kind", m.Name, kind, strings.Join(append(have, "none")[:max(len(have), 1)], ", "))
 	}
 	if fbKind, fbModel := quotaFallbackPlugin(sp.s.home, resolvedKind, have); fbKind != "" { kind, resolvedKind, model, effort = fbKind, fbKind, fbModel, "" }
+	if err := sp.checkEngineConcurrencyLocked(resolvedKind); err != nil {
+		sp.mu.Unlock()
+		return nil, nil, err
+	}
 	if cwd == "" && (m.ID == sp.st.Settings.WorkerMachine || (m.Local && sp.st.Settings.WorkerMachine == "")) {
 		cwd = sp.st.Settings.WorkerCwd
 	}
@@ -1848,6 +1864,7 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		return
 	}
 	sp.routerAskedAt = time.Time{}
+	defer sp.verifyInstructionsGuard(true)
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
 		if e.At.Before(asked) {

@@ -295,9 +295,9 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Text, Thread, Re string
-		Options          []string `json:"options"`
-		Check            bool     `json:"check"`
+		Text, Thread, Re, Suggest string
+		Options                   []string `json:"options"`
+		Check                     bool     `json:"check"`
 		approvalScope
 	}
 	if !decode(w, r, &body) { return }
@@ -305,6 +305,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	sc, err := normalizeApprovalScope(body.approvalScope, body.Options)
 	if err != nil { writeJSON(w, 400, map[string]any{"error": err.Error()}); return }
 	e, warn := s.sup.Reply(body.Thread, body.Text, body.Re, body.Options, body.Check)
+	s.sup.setEntrySuggest(e.ID, body.Suggest)
 	_ = s.sup.issueApprovalForEntry(e.ID, sc)
 	res := map[string]any{"ok": true, "entry": e.ID}
 	if warn != "" { res["warning"] = warn }
@@ -465,13 +466,12 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		To     string `json:"to"`
-		Text   string `json:"text"`
-		Thread string `json:"thread"`
+		To        string `json:"to"`
+		Text      string `json:"text"`
+		Thread    string `json:"thread"`
+		Interrupt bool   `json:"interrupt"`
 	}
-	if !decode(w, r, &body) {
-		return
-	}
+	if !decode(w, r, &body) { return }
 	sp := s.sup
 	sp.mu.Lock()
 	wk := sp.st.Workers[body.To]
@@ -480,13 +480,15 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "no running worker named " + body.To})
 		return
 	}
-	if body.Thread == "" {
-		body.Thread = wk.Thread
-	}
+	wkCopy := *wk
+	if body.Thread == "" { body.Thread = wk.Thread }
+	sp.mu.Unlock()
+	interrupted := body.Interrupt && sp.interruptWorkerForSend(r.Context(), &wkCopy)
+	sp.mu.Lock()
 	t := sp.ingestLocked("router", body.Thread, routerName, body.Text, "", body.To, "")
 	sp.mu.Unlock()
 	sp.cancelOneShotHibernate(body.To)
-	writeJSON(w, 202, map[string]any{"trigger": t.ID, "note": "queued; delivered when the worker is free"})
+	writeJSON(w, 202, map[string]any{"trigger": t.ID, "interrupted": interrupted, "note": "queued; delivered when the worker is free"})
 }
 
 func (s *Server) superReport(w http.ResponseWriter, r *http.Request) {
@@ -598,6 +600,11 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("source")), "transcript") {
+		if out, ok := s.sup.showWorkerTranscript(r.Context(), id); ok {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8"); io.WriteString(w, out); return
+		}
+	}
 	if out, ok := s.sup.Show(id); ok {
 		if strings.HasPrefix(out, "thread ") {
 			if older := threadHistory(s.sup.db, id, 1<<62, 40); len(older) > 15 {

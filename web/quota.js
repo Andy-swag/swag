@@ -155,8 +155,21 @@
     const tod = latestUsage?.today || {};
     const tot = latestUsage?.total || {};
     const todNet = Math.max(0, (tod.input || 0) - (tod.cached || 0));
+    const byModelObj = latestUsage?.by_model && typeof latestUsage.by_model === "object" ? latestUsage.by_model : {};
+    const modelEntries = Object.entries(byModelObj)
+      .filter(([, v]) => (Number(v?.total) || 0) > 0)
+      .sort((a, b) => (Number(b[1]?.total) || 0) - (Number(a[1]?.total) || 0));
+    const grandTot = modelEntries.reduce((acc, [, v]) => acc + (Number(v?.total) || 0), 0) || 1;
+    const modelPanel = modelEntries.length
+      ? `<details class="qp-models"><summary>按模型消耗明细（7天 · ${modelEntries.length} 模型）</summary><div class="qp-mlist">${modelEntries.slice(0, 8).map(([m, v]) => {
+          const mt = Number(v.total) || 0;
+          const mNet = Math.max(0, (Number(v.input) || 0) - (Number(v.cached) || 0));
+          const pct = Math.max(1, Math.min(100, Math.round((mt * 100) / grandTot)));
+          return `<div class="qp-mrow"><div class="qp-mhead"><span class="qp-mname" title="${esc(m)}">${esc(m)}</span><span class="qp-mval">${esc(fmtTok(mt))} · 净入 ${esc(fmtTok(mNet))}</span></div><div class="sq-bar"><span class="sq-fill ok" style="width:${pct}%"></span></div></div>`;
+        }).join("")}</div></details>`
+      : "";
     const usageFoot = latestUsage
-      ? `<div class="qp-foot"><span>今日 ${esc(fmtTok(tod.total))}（净入 ${esc(fmtTok(todNet))}） · 7天 ${esc(fmtTok(tot.total))}</span><button type="button" class="qp-link" id="qp-usage-go">明细 →</button></div>`
+      ? `${modelPanel}<div class="qp-foot"><span>今日 ${esc(fmtTok(tod.total))}（净入 ${esc(fmtTok(todNet))}） · 7天 ${esc(fmtTok(tot.total))}</span><button type="button" class="qp-link" id="qp-usage-go">明细 →</button></div>`
       : "";
 
     pop.hidden = false;

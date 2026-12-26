@@ -381,6 +381,10 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && liveEv?.readyState === EventSource.CLOSED) connect();
   });
+  window.SwagSuggest?.initPWASuspend?.({
+    suspend() { if (liveEv) { liveEv.close(); $("#conn").className = "conn off"; } },
+    resume() { if (!liveEv || liveEv.readyState === EventSource.CLOSED) connect(); },
+  });
 
   // A finished agent you have open here has been seen: the hub then shows
   // it as idle everywhere (herdr itself only counts its own terminal).
@@ -1444,7 +1448,7 @@
           html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${quote(e)}${userText(e.text)}</div>${sup.msg_states?.[e.id] ? `<span class="msg-st st-${esc(sup.msg_states[e.id])}">${sup.msg_states[e.id] === "queued" ? "排队中" : sup.msg_states[e.id] === "processing" ? "处理中" : "未回复"}</span>` : ""}${mineActs(e, at, pinned)}</div>`;
           lastUser = e.id; sinceUser = 0; lastEvent = ""; sinceDeck++;
         } else if (e.role === "swag") {
-          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${msgActs(e, at, pinned)}</div></div>`;
+          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${window.SwagSuggest?.renderSuggest?.(e, ei, allEntries, esc) || ""}${msgActs(e, at, pinned)}</div></div>`;
           sinceUser++; lastEvent = ""; lastDeck = e.id; sinceDeck = 0;
         } else {
           lastEvent = e.ref || "";

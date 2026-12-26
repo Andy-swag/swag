@@ -390,6 +390,7 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.closeWorkspaces(bg, routerLabel)
 		sp.closeWorkspaces(bg, dreamLabel)
 		sp.PullRemoteRouterMemory(bg, true)
+		sp.snapshotMemoryHistory(bg, "pre-dream-"+reason)
 		if err := sp.writeRouterFiles(); err != nil {
 			log.Printf("router files: %v", err)
 		}
@@ -625,6 +626,7 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	suppressAlert := false
 	if ok {
 		dreamRecordSuccess()
+		sp.snapshotMemoryHistory(ctx, "post-dream-"+d.reason)
 		sp.setLastDream(time.Now())
 		jName := journalName(d.at)
 		journal := filepath.Join(sp.routerDir(), "dreams", jName+".md")

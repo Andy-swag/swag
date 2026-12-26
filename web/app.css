@@ -2963,3 +2963,65 @@ html[data-wp="1"] .sq-btn { background: color-mix(in srgb, var(--bg) 62%, transp
   :root:not([data-theme="light"]) .msg.user { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
 }
 @media (prefers-reduced-motion: reduce) { .chip:hover { transform: none; } }
+
+/* Inline follow-up --suggest ([Tab] viewport-gated) & collapsible per-model token breakdown */
+.reply-suggest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  padding: 5px 10px;
+  max-width: 100%;
+  border-radius: 999px;
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--bg-2) 72%, transparent);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.reply-suggest:hover,
+.reply-suggest.is-tab-ready {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  color: var(--fg);
+}
+.reply-suggest .rs-arrow { color: var(--accent); font-weight: 600; flex: none; }
+.reply-suggest .rs-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-suggest .rs-tab {
+  flex: none;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg-3);
+  opacity: 0;
+  transition: opacity .15s;
+}
+.reply-suggest.is-tab-ready .rs-tab,
+.reply-suggest:hover .rs-tab { opacity: 1; }
+
+.qp-models {
+  border-top: 1px solid var(--line);
+  padding: 7px 12px 6px;
+  font-size: 11.5px;
+}
+.qp-models > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.qp-models > summary::after { content: "▾"; font-size: 10px; color: var(--fg-3); }
+.qp-models[open] > summary::after { content: "▴"; }
+.qp-mlist { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+.qp-mrow { display: flex; flex-direction: column; gap: 3px; }
+.qp-mhead { display: flex; justify-content: space-between; gap: 8px; color: var(--fg-2); font-size: 11px; }
+.qp-mname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 145px; font-weight: 500; color: var(--fg); }
+.qp-mval { flex: none; color: var(--fg-3); font-variant-numeric: tabular-nums; }
