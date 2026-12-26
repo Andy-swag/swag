@@ -20,6 +20,8 @@
   let busy = false;
   let prefillInvite = "";
   let statusBanner = null; // { tone: "ok"|"err", text: string }
+  let bannerTimer = null;
+  let lastChatSig = "";
 
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -58,8 +60,16 @@
   }
 
   function showBanner(tone, text) {
+    if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
     statusBanner = text ? { tone, text } : null;
     renderModal();
+    if (tone === "ok" && text) {
+      bannerTimer = setTimeout(() => {
+        statusBanner = null;
+        const b = $(".peer-banner", $("#peers-modal"));
+        if (b) b.remove();
+      }, 2600);
+    }
   }
 
   async function copyText(text, okMsg) {
@@ -109,8 +119,9 @@
       if (dlg && dlg.open) {
         if (activeChatPeerId) {
           await loadChat(activeChatPeerId, true);
+        } else if (!dlg.querySelector("input:focus, textarea:focus, select:focus")) {
+          renderModal();
         }
-        renderModal();
       }
     } catch (err) {
       if (!silent) showBanner("err", err.message);
@@ -127,14 +138,37 @@
     }
   }
 
+  function renderChatMessagesHTML(msgs) {
+    if (!msgs || msgs.length === 0) {
+      return `<div class="peer-empty">暂无往来消息。你可以在下方直接发一条消息给对方的 Collie / Swag。</div>`;
+    }
+    return msgs.map((m) => `<div class="peer-msg ${m.direction === "out" ? "out" : "in"}"><div class="peer-msg-bubble">${m.subject && m.subject !== m.body ? `<div class="peer-msg-subj">${esc(m.subject)}</div>` : ""}<div class="peer-msg-body">${esc(m.body)}</div><div class="peer-msg-meta">${esc(m.kind)} · ${fmtTime(m.created_at)}${m.direction === "out" ? ` · ${m.status === "queued" ? "暂存待拉取" : "已送达"}` : ""}</div></div></div>`).join("");
+  }
+
   async function loadChat(peerId, silent = false) {
     try {
-      chatPage = await api("GET", `/api/super/peers/${encodeURIComponent(peerId)}/messages?limit=60`);
+      const nextPage = await api("GET", `/api/super/peers/${encodeURIComponent(peerId)}/messages?limit=60`);
+      const msgs = nextPage?.messages || [];
+      const sig = msgs.map((m) => `${m.msg_id}:${m.status}`).join("|");
+      const switching = activeChatPeerId !== peerId;
+      chatPage = nextPage;
       activeChatPeerId = peerId;
+      const dlg = $("#peers-modal");
+      const list = !switching && dlg?.open ? $(".peer-chat-list", dlg) : null;
+      if (list) {
+        if (sig !== lastChatSig) {
+          const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+          list.innerHTML = renderChatMessagesHTML(msgs);
+          lastChatSig = sig;
+          if (nearBottom) list.scrollTop = list.scrollHeight;
+        }
+        return;
+      }
+      lastChatSig = sig;
       renderModal();
       requestAnimationFrame(() => {
-        const list = $(".peer-chat-list", $("#peers-modal"));
-        if (list) list.scrollTop = list.scrollHeight;
+        const l = $(".peer-chat-list", $("#peers-modal"));
+        if (l) l.scrollTop = l.scrollHeight;
       });
     } catch (err) {
       if (!silent) showBanner("err", err.message);
@@ -366,17 +400,7 @@
           </div>
         </header>
         ${bannerHTML}
-        <div class="peer-chat-list">
-          ${msgs.length === 0 ? `<div class="peer-empty">暂无往来消息。你可以在下方直接发一条消息给对方的 Collie / Swag。</div>` : msgs.map((m) => `
-            <div class="peer-msg ${m.direction === "out" ? "out" : "in"}">
-              <div class="peer-msg-bubble">
-                ${m.subject && m.subject !== m.body ? `<div class="peer-msg-subj">${esc(m.subject)}</div>` : ""}
-                <div class="peer-msg-body">${esc(m.body)}</div>
-                <div class="peer-msg-meta">${esc(m.kind)} · ${fmtTime(m.created_at)}${m.direction === "out" ? ` · ${m.status === "queued" ? "暂存待拉取" : "已送达"}` : ""}</div>
-              </div>
-            </div>
-          `).join("")}
-        </div>
+        <div class="peer-chat-list">${renderChatMessagesHTML(msgs)}</div>
         <form class="peer-chat-compose" id="peer-chat-form">
           <textarea id="peer-chat-input" rows="2" placeholder="直接给 ${esc(p?.name || "好友")} 发消息（Cmd/Ctrl+Enter 发送；自动扫描拦截密钥/Token 泄露）"></textarea>
           <button type="submit" class="btn primary" ${busy ? "disabled" : ""}>发送</button>
@@ -571,20 +595,23 @@
         const body = (inp?.value || "").trim();
         if (!body) return;
         busy = true;
-        renderModal();
+        const submitBtn = $("#peer-chat-form button[type='submit']", dlg);
+        if (submitBtn) submitBtn.disabled = true;
         try {
           await api("POST", `/api/super/peers/${encodeURIComponent(activeChatPeerId)}/send`, {
             body,
             kind: "ask",
             confirm: true,
           }, { "X-Swag-Peer-UI": "human-send" });
+          if (inp) inp.value = "";
           await loadChat(activeChatPeerId, true);
-          showBanner("ok", "消息已发出");
+          const l = $(".peer-chat-list", dlg);
+          if (l) l.scrollTop = l.scrollHeight;
         } catch (err) {
           showBanner("err", err.message);
         } finally {
           busy = false;
-          renderModal();
+          if (submitBtn) submitBtn.disabled = false;
         }
       }
     });
@@ -619,6 +646,13 @@
     setTimeout(() => {
       if (!$("#app")?.hidden) refreshState(true);
     }, 900);
+    setInterval(() => {
+      if (document.hidden || $("#app")?.hidden) return;
+      const dlg = $("#peers-modal");
+      if (dlg?.open && activeChatPeerId) {
+        loadChat(activeChatPeerId, true);
+      }
+    }, 3000);
     setInterval(() => {
       if (!document.hidden && !$("#app")?.hidden) refreshState(true);
     }, 15000);

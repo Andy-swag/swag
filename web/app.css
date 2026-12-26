@@ -3081,7 +3081,8 @@ html[data-wp="1"] .sq-btn { background: color-mix(in srgb, var(--bg) 62%, transp
 .peer-chat-list { flex: 1; overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
 .peer-msg { display: flex; }
 .peer-msg.out { justify-content: flex-end; }
-.peer-msg-bubble { max-width: 82%; padding: 9px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.peer-msg-bubble { max-width: 82%; padding: 9px 13px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg-2); font-size: 13.5px; line-height: 1.5; }
+.peer-msg-body { white-space: pre-wrap; word-break: break-word; }
 .peer-msg.out .peer-msg-bubble { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
 .peer-msg-subj { font-weight: 600; font-size: 12.5px; margin-bottom: 3px; }
 .peer-msg-meta { margin-top: 4px; font-size: 11px; color: var(--fg-3); }
