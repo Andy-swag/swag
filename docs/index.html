@@ -17,7 +17,7 @@
       <a class="brand" href="#">
         <img src="icon.svg" alt="Swag">
         <span>Swag</span>
-        <span class="brand-ver">v0.7</span>
+        <span class="brand-ver">v0.9.65</span>
       </a>
       <nav class="nav" aria-label="Primary">
         <a href="#mobile" data-i18n="nav.mobile">手机 &amp; 飞书</a>
@@ -43,6 +43,11 @@
               <h1>
                 <span data-i18n="hero.h1a">把多台电脑上的 </span><span class="serif" data-i18n="hero.h1b">AI Agent</span><span data-i18n="hero.h1c">，带在手机与飞书里。</span>
               </h1>
+              <div class="apple-typebar" aria-live="polite">
+                <span class="type-prompt">❯</span>
+                <span class="type-text" id="hero-typing">单二进制 Go 底座 · 出站 yamux 零入站端口 · 全机实时同步</span>
+                <span class="type-caret" aria-hidden="true"></span>
+              </div>
             </div>
             <div class="hero-side">
               <p class="lede" data-i18n="hero.lede">Swag 用出站 yamux 隧道把常驻服务器、GPU 算力节点与个人 Mac 连成一套个人 Super Agent 调度底座——桌面 Web、手机 PWA 与飞书卡片实时同步，内置服务端统一收件箱/待办、模型反代池与夜间记忆做梦。</p>
@@ -60,9 +65,10 @@
             <span>Claude Code</span>
             <span>OpenAI Codex</span>
             <span>Antigravity</span>
+            <span>P2P Pals (/api/peer/*)</span>
             <span>iOS / Android PWA</span>
             <span>Feishu Card 2.0 Callback</span>
-            <span>SQLite WAL · Zero Build</span>
+            <span>SQLite WAL · Git Memory</span>
           </div>
 
           <!-- Interactive Desktop Control Deck + iPhone 16 Pro Stage -->
@@ -102,13 +108,13 @@
                     <div class="bubble user">把 release-check 派到 gpu-node-1 跑全量回归，通过后发卡片等我确认。</div>
                     <div class="bubble agent">
                       <div class="bubble-meta">Swag Router · 刚刚</div>
-                      已在 <code>gpu-node-1</code>（<code>codex · tier-standard</code>）跑完 <code>go test -race ./...</code>（42/42 通过）。准备推送 <code>v0.7.3</code> 并滚动更新节点，是否批准？
+                      已在 <code>gpu-node-1</code>（<code>codex · tier-standard</code>）跑完 <code>go test -race ./...</code>（全量通过）。准备推送 <code>v0.9.65</code> 并滚动更新节点，是否批准？
                       <div class="opt-row">
-                        <button type="button" class="opt-btn primary" data-demo-approve="批准发布 v0.7.3">批准发布 v0.7.3</button>
+                        <button type="button" class="opt-btn primary" data-demo-approve="批准发布 v0.9.65">批准发布 v0.9.65</button>
                         <button type="button" class="opt-btn" data-demo-approve="仅构建不发布">仅构建不发布</button>
                       </div>
                     </div>
-                    <div class="bubble user" id="demo-chat-confirm" hidden>✅ 已确认：批准发布 v0.7.3</div>
+                    <div class="bubble user" id="demo-chat-confirm" hidden>✅ 已确认：批准发布 v0.9.65</div>
                   </div>
 
                   <!-- Inbox View -->
@@ -142,7 +148,7 @@
                     <div class="item-card">
                       <div class="item-av agent">审</div>
                       <div class="item-body">
-                        <div class="item-top"><span>待审批 · 发布 v0.7.3</span><span class="dm-sub">高优先</span></div>
+                        <div class="item-top"><span>待审批 · 发布 v0.9.65</span><span class="dm-sub">高优先</span></div>
                         <div class="item-desc">支持在待办卡片内直接点击审批或派给 Swag 继续执行。</div>
                       </div>
                     </div>
@@ -208,12 +214,12 @@
                       <div class="lc-body">
                         <b>release-check 已通过</b><br>
                         42/42 单测绿灯，点击按钮或直接输入自定义回复（不跳浏览器）：
-                        <button type="button" class="lc-btn" data-demo-approve="批准发布 v0.7.3">批准发布 v0.7.3</button>
+                        <button type="button" class="lc-btn" data-demo-approve="批准发布 v0.9.65">批准发布 v0.9.65</button>
                         <form class="lc-form" id="demo-lark-form">
                           <input class="lc-input" id="demo-lark-input" placeholder="其他：直接输入回复 Swag 的话…" autocomplete="off">
                           <button type="submit" class="lc-sub">发送自定义回复</button>
                         </form>
-                        <div class="lc-done" id="demo-lark-done">✅ 已确认：「批准发布 v0.7.3」· 卡片原地更新</div>
+                        <div class="lc-done" id="demo-lark-done">✅ 已确认：「批准发布 v0.9.65」· 卡片原地更新</div>
                       </div>
                     </div>
                   </div>
@@ -491,12 +497,24 @@
           <article class="feat-row">
             <div class="feat-num">04</div>
             <div>
-              <h3 class="feat-title" data-i18n="f4.t">长期记忆、夜间做梦与飞书原位审批</h3>
-              <p class="feat-sub" data-i18n="f4.s">夜间 Dream 自动整理记忆并同步只读镜像到各节点；审批卡片通过飞书 card.action.trigger 支持一键确认与自定义 Prompt 表单回复，原地变绿回写。</p>
+              <h3 class="feat-title" data-i18n="f4.t">长期记忆、Git 审计快照与防篡改</h3>
+              <p class="feat-sub" data-i18n="f4.s">夜间 Dream 自动整理记忆并同步只读镜像到各节点；每次 Handover/Dream 自动提交隐藏 .memory-history.git 快照，外部触发自动锁定 instructions.md 防篡改。</p>
             </div>
             <div class="feat-detail">
-              <code>swag reply --opt "批准上线" --opt "暂缓" "压测指标达标，是否继续灰度发布？"</code>
-              <div class="feat-tags"><span>Nightly Dream</span><span>Memory Mirror</span><span>Custom Input Form</span><span>In-Place Update</span></div>
+              <code>swag reply --suggest "继续跑回归" --opt "批准上线" --opt "暂缓" "压测达标，是否继续灰度？"</code>
+              <div class="feat-tags"><span>Nightly Dream</span><span>.memory-history.git</span><span>Anti-Tamper</span><span>--suggest Tab</span></div>
+            </div>
+          </article>
+
+          <article class="feat-row">
+            <div class="feat-num">05</div>
+            <div>
+              <h3 class="feat-title" data-i18n="f5.t">零中继 P2P 好友协作与 5 层隐私护栏</h3>
+              <p class="feat-sub" data-i18n="f5.s">原生兼容同事的 Collie v0.5+ / Swag 好友协议（支持直连与 NAT 长轮询拉取），默认逐条人工审批才能回信，严格隔离令牌、隐私围栏与出站密钥拦截。</p>
+            </div>
+            <div class="feat-detail">
+              <code>swag peer invite   # 生成 Collie/Swag 通用名片；默认仅留便签 / 只读咨询 + 逐条审批</code>
+              <div class="feat-tags"><span>/api/peer/*</span><span>NAT Pull</span><span>Approval-First</span><span>Secret Leak Blocker</span></div>
             </div>
           </article>
         </div>
@@ -535,11 +553,12 @@ swag pair
 swag pair --computer
 
 <span class="c"># 新节点接入后，本机直接打开 http://127.0.0.1:17788</span></pre>
-          <pre class="qs-pre" data-qs-pre="cli"><span class="c"># 查看在线节点、Router 与运行中的 Worker</span>
+          <pre class="qs-pre" data-qs-pre="cli"><span class="c"># 查看在线节点、Router 与运行中的 Worker，或打断纠偏</span>
 swag list
+swag send --interrupt &lt;worker&gt; "改用方案 B 继续"
 
-<span class="c"># 定时任务与待办中心</span>
-swag timer add "weekdays 10:00" --role feishu-analyst "整理飞书待办并同步到待办中心"
+<span class="c"># P2P 好友协作（兼容 Collie v0.5+）与待办中心</span>
+swag peer invite
 swag todo add --source feishu --priority high --title "复查发布检查项" --due "今天 18:00"
 swag todo ls</pre>
         </div>

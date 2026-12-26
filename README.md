@@ -1,57 +1,178 @@
-# Swag (`swag`)
+<div align="center">
 
-> Project page: **https://andy-swag.github.io/swag/**
+<a href="https://andy-swag.github.io/swag/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.svg">
+    <img alt="Swag — Personal Multi-Machine Super Agent Control Deck" src="assets/hero-dark.svg" width="100%">
+  </picture>
+</a>
 
-A self-hosted, multi-machine Super Agent control deck and task scheduler built as a single Go binary (SQLite WAL + embedded zero-build web UI `web/` + `herdr` terminal integration + `yamux` outbound node tunnels).
+<br/>
+
+<p>
+  <a href="https://andy-swag.github.io/swag/"><img src="https://img.shields.io/badge/Live%20Showcase-andy--swag.github.io-111827?style=for-the-badge&logo=safari&logoColor=white" alt="Live Showcase"></a>
+  <img src="https://img.shields.io/badge/Release-v0.9.65-4f46e5?style=for-the-badge" alt="Release v0.9.65">
+  <img src="https://img.shields.io/badge/Go-1.24%2B-0284c7?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.24+">
+  <img src="https://img.shields.io/badge/Web%20UI-Zero%20Build-059669?style=for-the-badge" alt="Zero Build UI">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-334155?style=for-the-badge" alt="MIT License"></a>
+</p>
+
+<p>
+  <a href="https://andy-swag.github.io/swag/"><strong>Interactive Showcase ↗</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#capabilities">Capabilities</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#privacy--p2p-pals">Privacy &amp; P2P Pals</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#quick-start">Quick Start</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#cli-reference">CLI</a>
+</p>
+
+<br/>
+
+<p align="center">
+  <strong>Self-hosted, single-binary Super Agent control deck.</strong><br/>
+  Unite always-on Linux hubs, GPU compute boxes, and laptops over outbound <code>yamux</code> tunnels—<br/>
+  controlled from Desktop Web, iOS/Android PWA, and in-place Feishu/Lark interactive cards.
+</p>
+
+</div>
+
+---
+
+## Capabilities
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Multi-Machine Agent Fleet</h3>
+      <p>Spawn, steer, <code>--interrupt</code>, and seamlessly resume <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Antigravity</strong>, and ACP plugins across any connected machine. Includes per-engine concurrency caps, machine groups, role profiles, and <code>0600</code> isolated auth profiles.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Zero-Relay P2P Pals (Collie-Compatible)</h3>
+      <p>Pair directly with colleagues' Collie or Swag Hubs over <code>/api/peer/*</code> (direct or NAT long-poll fallback). Enforces <strong>5-layer privacy guardrails</strong>: isolated <code>clp_</code> tokens, default human-approved outbound sends, untrusted privacy fencing, and outbound secret blocking.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Unified Inbox, Todos &amp; One-Time Approvals</h3>
+      <p>Server-projected Inbox triage (<code>需要你</code> / <code>已处理</code> / <code>全部</code>) and structured <code>swag todo</code> center with live SSE badge sync. Sensitive actions bind to one-time SHA-256 <code>approval_token</code> cards so plain chat replies never accidentally confirm an option.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Model Pool &amp; 7-Day Per-Model Quota</h3>
+      <p>OpenAI-compatible <code>/v1/responses</code> and <code>/v1/chat/completions</code> failover proxy with tiered routing (<code>tier-fast</code>, <code>tier-standard</code>, <code>tier-strong</code>), automatic rate-limit cooldowns, native CLI subscription fallback, and collapsible 7-day per-model token telemetry.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Dream Memory &amp; Anti-Tamper Snapshots</h3>
+      <p>Nightly <strong>Dream</strong> compacts long-term memory and mirrors it read-only to all nodes (<code>~/.swag/memory-mirror/</code>). Every Handover &amp; Dream auto-commits to a hidden <code>.memory-history.git</code> audit trail, while external triggers arm <code>instructions.md</code> anti-tamper protection.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Mobile PWA &amp; Feishu Card 2.0</h3>
+      <p>Scan a one-time QR code (<code>swag pair</code>) for a native-feeling iOS/Android PWA with 5s background SSE suspend/resume, inline <code>--suggest</code> Tab follow-ups, live remote <code>herdr</code> terminal streaming, and in-place Feishu WebSocket card approvals.</p>
+    </td>
+  </tr>
+</table>
+
+---
 
 ## Architecture
 
-- **Hub (always-on server)**: Runs `swag` (managed via `systemd` or `runit`), holds the authoritative `~/.swag/swag.db`, persistent memory (`~/.swag/router/memory/`), unified LLM provider failover pool (`/v1`), and event/todo control plane.
-- **Nodes (laptops / remote compute boxes)**: Connect outbound to the Hub over `yamux` via `swag node` (no inbound port required on nodes) and optionally expose a local Web UI proxy (`http://127.0.0.1:17788`, installable as a desktop PWA).
-- **Mobile & ChatOps**: Scan the Hub pairing QR code (`swag pair`) to open the responsive PWA, or connect Feishu/Lark interactive cards with WebSocket callback confirmation (`card.action.trigger`).
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg">
+    <img alt="Swag Multi-Machine & P2P Architecture" src="assets/architecture-dark.svg" width="100%">
+  </picture>
+</div>
 
-## Highlights
+<br/>
 
-- **Multi-Machine Agent Fleet**: Spawn, steer, interrupt, and resume Claude Code, Codex, and Antigravity workers across multiple machines with machine groups, role profiles, and isolated auth profiles (`~/.swag/profiles.json`, `0600`).
-- **Unified Inbox & Todo Center**: Server-computed Inbox triage (`需要你` / `已处理` / `全部`), one-click Inbox-to-Todo promotion, structured `swag todo` CLI, and live SSE badge sync.
-- **Model Pool & Native Subscription Quota**: OpenAI-compatible `/v1/responses` & `/v1/chat/completions` failover proxy with tiered routing (`tier-fast`, `tier-standard`, `tier-strong`), cooldown recovery, native CLI subscription fallback, and cross-machine token usage analytics.
-- **Persistent Memory & Dream**: Nightly memory compaction ("Dream") with cross-node read-only mirror sync (`~/.swag/memory-mirror/`).
+- **Hub (always-on server)**: Runs `swag` as a single static Go binary (`systemd` / `runit`), owning the authoritative SQLite WAL database (`~/.swag/swag.db`), persistent memory (`~/.swag/router/memory/`), `/v1` model failover pool, and event/todo control plane.
+- **Nodes (laptops & GPU servers)**: Dial outbound to the Hub over `yamux` (`swag node`)—**zero inbound ports required**—and optionally serve a local Web UI proxy (`http://127.0.0.1:17788`).
+- **Zero Build Step**: The entire responsive web UI (`web/`) is vanilla HTML/CSS/JS embedded directly into the Go binary via `go:embed`.
 
-## Repository Layout
+---
+
+## Privacy & P2P Pals
+
+Swag's `/api/peer/*` engine speaks the same wire protocol as Collie v0.5+ (supporting both direct P2P and NAT-traversal long-poll `/api/peer/poll`), while enforcing strict local-first privacy boundaries by default:
+
+| Guardrail Layer | Protection |
+| :--- | :--- |
+| **1. Strict Token Isolation** | Peer `clp_` tokens (256-bit, stored only as SHA-256 hashes in `peers`) are locked to `/api/peer/*`. They can never access terminals, files, memory, or owner APIs. |
+| **2. Approval-First Outbound Gate** | `auto_approve_send` defaults to `false`. Every AI-drafted reply requires an explicit human click in Swag chat, issuing a single-use `approval_token` bound to `peer:send + peer_id + sha256(body)`. Only a human browser session can toggle auto-approve. |
+| **3. Reception Modes & Privacy Fence** | Per-peer reception levels: `notify` (quiet note only, **never wakes AI**), `advise` (default read-only advice wrapped in untrusted delimiters & privacy rules), and `propose`. Pure peer turns automatically arm `instructions.md` anti-tamper protection. |
+| **4. Outbound Secret Blocker** | Scans every outbound message (human or AI) for private keys, `clp_`/GitHub/API/Bearer tokens, and local Hub secrets before bytes leave the machine. |
+| **5. Instant Kill Switch** | Per-peer pause, revoke, blocklist (`peer_blocklist`), and a global receive master toggle. |
+
+---
+
+## Quick Start
+
+```bash
+# 1. Verify (go vet, race tests, AST architectural guardrails, JS syntax checks)
+./scripts/verify.sh
+
+# 2. Build a single self-contained binary (Go 1.24+, zero Node build step)
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=v0.9.65" -o ~/.local/bin/swag .
+
+# 3. Start the Hub and pair your phone PWA or remote compute nodes
+swag serve -addr 0.0.0.0:7788 -url http://<your-hub-ip>:7788
+swag pair               # One-time QR code for mobile PWA
+swag pair --computer    # One-time join command for another machine
+```
+
+> Rolling out to a remote Linux Hub over SSH:
+> `SWAG_HUB_SSH=your-hub-host ./scripts/deploy-devbox.sh`
+
+---
+
+## CLI Reference
+
+```bash
+swag list                                     # Connected machines, Router, and active workers
+swag send --interrupt <worker> "<msg>"        # Interrupt and steer a running worker in place
+swag show --source transcript <worker>        # Inspect live transcript tail of a worker
+swag peer invite                              # Copy your Collie/Swag-compatible P2P business card
+swag peer pair "<invite-url-or-code>"         # Send a friend request to a colleague's Hub
+swag peer ls                                  # List paired peers, link mode, and approval status
+```
+
+<details>
+<summary><strong>More Commands &amp; Repository Layout</strong></summary>
+
+<br/>
+
+```bash
+swag timer ls                                 # List recurring & one-shot timers
+swag timer add "weekdays 09:00" "..."         # Schedule an automated check
+swag todo add --title "..." --due "..."       # Add a tracked item to the Todo center
+swag todo ls                                  # List open and completed todos
+```
 
 ```text
 main.go              CLI and server entrypoint
-internal/swag/       Hub, Node, Router/Worker orchestration, SQLite, memory, Dream, model pool, Lark, CLI
-web/                 Embedded web UI (vanilla HTML/CSS/JS, zero build step)
-templates/memory/    Starter memory templates (instructions, machine matrix, automation playbooks)
-scripts/             Verification (verify.sh) and SSH hub deployment helper (deploy-devbox.sh)
+internal/swag/       Hub, Node, Router/Worker orchestration, P2P Pals, SQLite WAL,
+                     Dream memory & git snapshots, Model Pool, Lark Card 2.0, CLI
+web/                 Embedded zero-build Web UI & PWA (vanilla HTML/CSS/JS)
+assets/              Dark/Light adaptive Apple-style animated SVGs for README
+docs/                Interactive GitHub Pages showcase (andy-swag.github.io/swag)
+templates/memory/    Starter memory templates & playbooks
+scripts/             Verification suite (verify.sh) & SSH rollout helper
 ```
 
-## Build & Verify
+See [FEATURES.md](FEATURES.md) for the executable feature-to-test map.
 
-```bash
-# Run vet, race tests, architectural guardrails, and JS syntax checks
-./scripts/verify.sh
+</details>
 
-# Build locally
-CGO_ENABLED=0 go build -trimpath -o ~/.local/bin/swag .
+---
 
-# Cross-compile linux/amd64 and roll out to your Hub over SSH
-SWAG_HUB_SSH=your-hub-host ./scripts/deploy-devbox.sh
-```
-
-## Common CLI Commands
-
-```bash
-swag pair                                 # Print a one-time phone pairing QR code
-swag pair --computer                      # Print a one-time pairing command for another computer
-swag list                                 # List connected machines, Router, and active workers
-swag timer ls                             # List scheduled recurring/one-shot timers
-swag timer add "weekdays 09:00" "..."     # Schedule a timer
-swag todo add --title "..." --due "..."   # Add an item to the Todo center
-swag todo ls                              # List open and completed todos
-```
-
-## License
-
-[MIT](LICENSE)
+<div align="center">
+  <p>Crafted in Go &amp; vanilla Web &middot; <a href="https://andy-swag.github.io/swag/">Live Showcase</a> &middot; <a href="LICENSE">MIT License</a></p>
+</div>

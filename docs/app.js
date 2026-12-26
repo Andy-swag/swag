@@ -35,8 +35,10 @@
       "f2.s": "Inbox triages incoming events while Todo tracks committed actions. Badges are projected on the Hub so sidebar, tab, and list counts never drift.",
       "f3.t": "Model Pool Proxy & Native Subscription Fallback",
       "f3.s": "Expose one /v1 endpoint with tier-fast, tier-standard, and tier-strong failover chains, automatic rate-limit cooldowns, and fallback to native CLI subscriptions.",
-      "f4.t": "Persistent Memory, Dream & Feishu Card Callbacks",
-      "f4.s": "Nightly Dream compacts long-term memory and mirrors it read-only across nodes. Approval cards support both quick buttons and custom free-text forms in place.",
+      "f4.t": "Persistent Memory, Git Snapshots & Anti-Tamper",
+      "f4.s": "Nightly Dream compacts memory and mirrors it read-only across nodes. Handover & Dream auto-commit .memory-history.git snapshots while external triggers lock instructions.md.",
+      "f5.t": "Zero-Relay P2P Pals & 5-Layer Privacy Guard",
+      "f5.s": "Natively compatible with colleagues' Collie v0.5+ and Swag Hubs over /api/peer/* (direct or NAT long-poll), with approval-first outbound sends and secret-leak blocking.",
       "qs.kicker": "Quick Start",
       "qs.h": "Single binary. Zero Node build step.",
       "qs.p": "Compile once on Go 1.24+, pair your phone PWA or compute nodes with one-time QR codes, and keep all data inside ~/.swag/.",
@@ -79,8 +81,10 @@
       "f2.s": "收件箱负责外部事件分诊，待办中心沉淀明确行动项。Hub 统一投影未读角标，侧栏、Tab 与列表计数严格一致，支持一键转待办与 swag todo CLI。",
       "f3.t": "模型反代池与原生订阅兜底",
       "f3.s": "提供统一 /v1/responses 与 /v1/chat/completions 入口，支持 tier-fast / tier-standard / tier-strong 故障切换、限流自动冷却、原生 CLI 订阅兜底与跨机 Token 用量统计。",
-      "f4.t": "长期记忆、夜间做梦与飞书原位审批",
-      "f4.s": "夜间 Dream 自动整理记忆并同步只读镜像到各节点；审批卡片通过飞书 card.action.trigger 支持一键确认与自定义 Prompt 表单回复，原地变绿回写。",
+      "f4.t": "长期记忆、Git 审计快照与防篡改",
+      "f4.s": "夜间 Dream 自动整理记忆并同步只读镜像到各节点；每次 Handover/Dream 自动提交隐藏 .memory-history.git 快照，外部触发自动锁定 instructions.md 防篡改。",
+      "f5.t": "零中继 P2P 好友协作与 5 层隐私护栏",
+      "f5.s": "原生兼容同事的 Collie v0.5+ / Swag 好友协议（支持直连与 NAT 长轮询拉取），默认逐条人工审批才能回信，严格隔离令牌、隐私围栏与出站密钥拦截。",
       "qs.kicker": "快速开始",
       "qs.h": "单个 Go 二进制，零前端打包依赖。",
       "qs.p": "Go 1.24+ 直接编译，扫码配对手机 PWA 或一键接入新电脑节点，所有状态与密钥留在你自己的 ~/.swag/ 目录。",
@@ -255,4 +259,38 @@
       setTimeout(() => { copyBtn.textContent = dict[lang]["qs.copy"]; }, 1600);
     } catch {}
   });
+
+  // Apple-style smooth dynamic typing animation in Hero
+  const typingEl = document.getElementById("hero-typing");
+  const phrases = {
+    zh: [
+      "单二进制 Go 底座 · 出站 yamux 零入站端口 · 全机实时同步",
+      "Claude Code · Codex · Antigravity — 随时打断纠偏与续跑",
+      "零中继 P2P 好友协作 · 默认逐条人工审批 · 5 层隐私护栏",
+      "夜间 Dream 记忆整理 · .memory-history.git 快照 · 防篡改保护",
+    ],
+    en: [
+      "One Go binary. Outbound yamux tunnels. Zero inbound ports.",
+      "Claude Code · Codex · Antigravity — steered in real time.",
+      "Zero-relay P2P Pals · Approval-first outbound · 5-layer guard.",
+      "Nightly Dream memory · .memory-history.git · Anti-tamper lock.",
+    ],
+  };
+  if (typingEl && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    let idx = 0, pos = phrases.zh[0].length, deleting = false, hold = 28;
+    setInterval(() => {
+      const list = phrases[lang] || phrases.zh;
+      const cur = list[idx % list.length];
+      if (hold > 0) { hold--; return; }
+      if (!deleting) {
+        pos = Math.min(cur.length, pos + 1);
+        typingEl.textContent = cur.slice(0, pos);
+        if (pos >= cur.length) { deleting = true; hold = 32; }
+      } else {
+        pos = Math.max(0, pos - 2);
+        typingEl.textContent = cur.slice(0, pos);
+        if (pos <= 0) { deleting = false; idx = (idx + 1) % list.length; hold = 6; }
+      }
+    }, 55);
+  }
 })();

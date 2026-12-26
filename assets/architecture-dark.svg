@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-label="Swag Multi-Machine &amp; P2P Architecture">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07080d"/>
+      <stop offset="100%" stop-color="#0d1019"/>
+    </linearGradient>
+    <linearGradient id="hubStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#c084fc" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#fb7185" stop-opacity="0.7"/>
+    </linearGradient>
+    <linearGradient id="hubFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#171b2b"/>
+      <stop offset="100%" stop-color="#0f1320"/>
+    </linearGradient>
+    <radialGradient id="hubGlow" cx="50%" cy="30%" r="60%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <style>
+    .ui   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace; }
+    .flow { stroke-dasharray: 6 8; animation: dash 2.8s linear infinite; }
+    .flow-rev { stroke-dasharray: 6 8; animation: dashRev 3.2s linear infinite; }
+    @keyframes dash    { to { stroke-dashoffset: -28; } }
+    @keyframes dashRev { to { stroke-dashoffset: 28; } }
+    @media (prefers-reduced-motion: reduce) { .flow, .flow-rev { animation: none; } }
+  </style>
+
+  <rect x="6" y="6" width="1188" height="348" rx="24" fill="url(#bg)" stroke="#ffffff" stroke-opacity="0.11" stroke-width="1"/>
+  <ellipse cx="600" cy="180" rx="290" ry="160" fill="url(#hubGlow)"/>
+
+  <!-- Column Headers -->
+  <text x="165" y="42" text-anchor="middle" class="mono" font-size="11" fill="#64748b" letter-spacing="1.4">CONTROL SURFACES</text>
+  <text x="600" y="42" text-anchor="middle" class="mono" font-size="11" fill="#a5b4fc" letter-spacing="1.4">AUTHORITATIVE HUB</text>
+  <text x="1035" y="42" text-anchor="middle" class="mono" font-size="11" fill="#64748b" letter-spacing="1.4">FLEET &amp; P2P PALS</text>
+
+  <!-- Animated Signal Lines (Left -> Hub) -->
+  <path d="M 304 102 C 350 102, 360 140, 412 140" fill="none" stroke="#60a5fa" stroke-opacity="0.55" stroke-width="1.6" class="flow"/>
+  <path d="M 304 186 L 412 186" fill="none" stroke="#a78bfa" stroke-opacity="0.55" stroke-width="1.6" class="flow"/>
+  <path d="M 304 270 C 350 270, 360 232, 412 232" fill="none" stroke="#fb7185" stroke-opacity="0.55" stroke-width="1.6" class="flow"/>
+
+  <!-- Animated Signal Lines (Hub -> Right) -->
+  <path d="M 788 140 C 840 140, 850 102, 896 102" fill="none" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.6" class="flow-rev"/>
+  <path d="M 788 186 L 896 186" fill="none" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.6" class="flow-rev"/>
+  <path d="M 788 232 C 840 232, 850 270, 896 270" fill="none" stroke="#f59e0b" stroke-opacity="0.6" stroke-width="1.6" class="flow"/>
+
+  <!-- Left Cards -->
+  <g transform="translate(36, 68)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#ffffff" stroke-opacity="0.10"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">Desktop Web &amp; Local PWA</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#94a3b8">SSE Live Chat · --suggest Tab</text>
+  </g>
+  <g transform="translate(36, 152)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#ffffff" stroke-opacity="0.10"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">iOS / Android Mobile PWA</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#94a3b8">QR Pair · 5s Suspend · Terminals</text>
+  </g>
+  <g transform="translate(36, 236)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#ffffff" stroke-opacity="0.10"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">Feishu / Lark Card 2.0</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#94a3b8">WS Callback · In-Place Approval</text>
+  </g>
+
+  <!-- Center Hub Card -->
+  <g transform="translate(412, 66)">
+    <rect width="376" height="240" rx="22" fill="url(#hubFill)" stroke="url(#hubStroke)" stroke-width="1.4"/>
+    <text x="24" y="38" class="ui" font-size="20" font-weight="700" fill="#ffffff">Swag Hub</text>
+    <text x="132" y="37" class="mono" font-size="11.5" fill="#a5b4fc">Single Go Binary</text>
+
+    <g transform="translate(20, 56)">
+      <rect width="336" height="36" rx="10" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="14" y="22.5" class="mono" font-size="12" fill="#e2e8f0">Router + Workers · SQLite WAL</text>
+    </g>
+    <g transform="translate(20, 100)">
+      <rect width="336" height="36" rx="10" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="14" y="22.5" class="mono" font-size="12" fill="#e2e8f0">Model Pool /v1 · 7d Per-Model Quota</text>
+    </g>
+    <g transform="translate(20, 144)">
+      <rect width="336" height="36" rx="10" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="14" y="22.5" class="mono" font-size="12" fill="#e2e8f0">Dream Memory · .memory-history.git</text>
+    </g>
+    <g transform="translate(20, 188)">
+      <rect width="336" height="36" rx="10" fill="#10b981" fill-opacity="0.10" stroke="#34d399" stroke-opacity="0.30"/>
+      <text x="14" y="22.5" class="mono" font-size="12" fill="#6ee7b7">5-Layer Privacy &amp; Approval Guard</text>
+    </g>
+  </g>
+
+  <!-- Right Cards -->
+  <g transform="translate(896, 68)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#ffffff" stroke-opacity="0.10"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">GPU &amp; Compute Nodes</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#6ee7b7">Outbound yamux · 0 Inbound Ports</text>
+  </g>
+  <g transform="translate(896, 152)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#ffffff" stroke-opacity="0.10"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">Personal Mac / Workstations</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#6ee7b7">Claude · Codex · Antigravity · ACP</text>
+  </g>
+  <g transform="translate(896, 236)">
+    <rect width="268" height="68" rx="16" fill="#131722" stroke="#f59e0b" stroke-opacity="0.28"/>
+    <text x="18" y="30" class="ui" font-size="14.5" font-weight="600" fill="#f8fafc">Colleagues' P2P Hubs</text>
+    <text x="18" y="51" class="mono" font-size="11.5" fill="#fcd34d">/api/peer/* · Direct + NAT Pull</text>
+  </g>
+</svg>

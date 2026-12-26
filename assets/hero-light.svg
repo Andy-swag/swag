@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Swag — Personal Multi-Machine Super Agent Control Deck">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbfbfd"/>
+      <stop offset="52%" stop-color="#f5f6fb"/>
+      <stop offset="100%" stop-color="#f7f4f8"/>
+    </linearGradient>
+
+    <radialGradient id="orbBlue" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#818cf8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="orbRose" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f43f5e" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#c084fc" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="orbCyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#38bdf8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="25%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="52%" stop-color="#1e293b"/>
+      <stop offset="80%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#e11d48"/>
+    </linearGradient>
+
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.10"/>
+      <stop offset="50%" stop-color="#6366f1" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#e11d48" stop-opacity="0.14"/>
+    </linearGradient>
+
+    <linearGradient id="pillStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.35"/>
+      <stop offset="50%" stop-color="#8b5cf6" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.35"/>
+    </linearGradient>
+
+    <clipPath id="cardClip">
+      <rect x="8" y="8" width="1184" height="404" rx="28"/>
+    </clipPath>
+
+    <clipPath id="typeClip1">
+      <rect class="reveal-1" x="258" y="255" width="0" height="36"/>
+    </clipPath>
+    <clipPath id="typeClip2">
+      <rect class="reveal-2" x="258" y="255" width="0" height="36"/>
+    </clipPath>
+    <clipPath id="typeClip3">
+      <rect class="reveal-3" x="258" y="255" width="0" height="36"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    .font-ui { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", sans-serif; }
+    .font-mono { font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
+
+    .orb-a { animation: driftA 14s ease-in-out infinite alternate; }
+    .orb-b { animation: driftB 17s ease-in-out infinite alternate; }
+    .orb-c { animation: driftC 19s ease-in-out infinite alternate; }
+
+    @keyframes driftA {
+      0%   { transform: translate(0px, 0px) scale(1); }
+      100% { transform: translate(65px, 24px) scale(1.08); }
+    }
+    @keyframes driftB {
+      0%   { transform: translate(0px, 0px) scale(1); }
+      100% { transform: translate(-70px, -22px) scale(1.1); }
+    }
+    @keyframes driftC {
+      0%   { transform: translate(0px, 0px) scale(1); }
+      100% { transform: translate(36px, -30px) scale(1.06); }
+    }
+
+    .pulse-dot { animation: pulse 2.4s ease-in-out infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%      { opacity: 0.35; }
+    }
+
+    .reveal-1 { animation: type1 12s infinite; }
+    .reveal-2 { animation: type2 12s infinite; }
+    .reveal-3 { animation: type3 12s infinite; }
+    .line-1   { animation: vis1  12s infinite; }
+    .line-2   { animation: vis2  12s infinite; }
+    .line-3   { animation: vis3  12s infinite; }
+    .caret    { animation: blink 0.9s steps(2, start) infinite; }
+
+    @keyframes type1 {
+      0%      { width: 0px; }
+      16%     { width: 690px; }
+      30%     { width: 690px; }
+      33.3%   { width: 0px; }
+      100%    { width: 0px; }
+    }
+    @keyframes vis1 {
+      0%, 32%    { opacity: 1; }
+      33.3%, 100%{ opacity: 0; }
+    }
+
+    @keyframes type2 {
+      0%, 33.3%  { width: 0px; }
+      49.5%      { width: 690px; }
+      63.5%      { width: 690px; }
+      66.6%      { width: 0px; }
+      100%       { width: 0px; }
+    }
+    @keyframes vis2 {
+      0%, 33.2%  { opacity: 0; }
+      33.4%, 65% { opacity: 1; }
+      66.6%, 100%{ opacity: 0; }
+    }
+
+    @keyframes type3 {
+      0%, 66.6%  { width: 0px; }
+      83%        { width: 690px; }
+      96.5%      { width: 690px; }
+      100%       { width: 0px; }
+    }
+    @keyframes vis3 {
+      0%, 66.5%  { opacity: 0; }
+      66.8%, 98% { opacity: 1; }
+      100%       { opacity: 0; }
+    }
+
+    @keyframes blink {
+      0%, 49%   { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .orb-a, .orb-b, .orb-c, .pulse-dot, .caret { animation: none; }
+      .reveal-1 { animation: none; width: 690px; }
+      .line-1   { animation: none; opacity: 1; }
+      .line-2, .line-3 { animation: none; opacity: 0; }
+    }
+  </style>
+
+  <!-- Base Studio Glass Card -->
+  <g clip-path="url(#cardClip)">
+    <rect x="8" y="8" width="1184" height="404" rx="28" fill="url(#bg)"/>
+    <g class="orb-a"><ellipse cx="260" cy="80" rx="360" ry="210" fill="url(#orbBlue)"/></g>
+    <g class="orb-b"><ellipse cx="940" cy="110" rx="360" ry="220" fill="url(#orbRose)"/></g>
+    <g class="orb-c"><ellipse cx="620" cy="360" rx="380" ry="180" fill="url(#orbCyan)"/></g>
+
+    <g opacity="0.05" stroke="#0f172a" stroke-width="1">
+      <line x1="8" y1="80" x2="1192" y2="80"/>
+      <line x1="8" y1="340" x2="1192" y2="340"/>
+      <line x1="220" y1="8" x2="220" y2="412"/>
+      <line x1="980" y1="8" x2="980" y2="412"/>
+    </g>
+  </g>
+
+  <rect x="8.5" y="8.5" width="1183" height="403" rx="27.5" fill="none" stroke="url(#borderGrad)" stroke-width="1.2"/>
+
+  <!-- Top macOS Dots & Version Eyebrow -->
+  <g transform="translate(36, 36)">
+    <circle cx="0" cy="0" r="5" fill="#ff5f57"/>
+    <circle cx="18" cy="0" r="5" fill="#febc2e"/>
+    <circle cx="36" cy="0" r="5" fill="#28c840"/>
+  </g>
+
+  <g transform="translate(972, 22)">
+    <rect x="0" y="0" width="194" height="28" rx="14" fill="#ffffff" fill-opacity="0.76" stroke="#0f172a" stroke-opacity="0.10" stroke-width="1"/>
+    <circle cx="16" cy="14" r="3.5" fill="#10b981" class="pulse-dot"/>
+    <text x="28" y="18" class="font-mono" font-size="11.5" font-weight="600" fill="#334155" letter-spacing="0.4">v0.9.65 · SELF-HOSTED</text>
+  </g>
+
+  <!-- Centerpiece Apple Hero Typography -->
+  <text x="600" y="156" text-anchor="middle" class="font-ui" font-size="84" font-weight="700" letter-spacing="-3.2" fill="url(#titleGrad)">Swag</text>
+  <text x="600" y="202" text-anchor="middle" class="font-ui" font-size="22" font-weight="500" letter-spacing="-0.3" fill="#475569">One Super Agent control deck. Every machine you own.</text>
+
+  <!-- Dynamic Typing Command Capsule -->
+  <g>
+    <rect x="210" y="242" width="780" height="54" rx="16" fill="#ffffff" fill-opacity="0.88" stroke="url(#pillStroke)" stroke-width="1.2"/>
+    <text x="234" y="275" class="font-mono" font-size="15.5" font-weight="600" fill="#2563eb">❯</text>
+
+    <g clip-path="url(#typeClip1)" class="line-1">
+      <text x="260" y="275" class="font-mono" font-size="15" font-weight="500" fill="#0f172a">One Go binary. Every coding agent. Any machine.</text>
+    </g>
+    <g clip-path="url(#typeClip2)" class="line-2">
+      <text x="260" y="275" class="font-mono" font-size="15" font-weight="500" fill="#0f172a">Claude Code · Codex · Antigravity — steered in real time.</text>
+    </g>
+    <g clip-path="url(#typeClip3)" class="line-3">
+      <text x="260" y="275" class="font-mono" font-size="15" font-weight="500" fill="#0f172a">Zero-relay P2P Pals · Human-approved outbound · Dream memory.</text>
+    </g>
+
+    <rect x="960" y="259" width="8" height="20" rx="2" fill="#4f46e5" class="caret"/>
+  </g>
+
+  <!-- Bottom 4 Frosted Capability Pills -->
+  <g class="font-ui" font-size="12.5" font-weight="500" fill="#334155">
+    <g transform="translate(206, 332)">
+      <rect width="176" height="32" rx="16" fill="#ffffff" fill-opacity="0.72" stroke="#0f172a" stroke-opacity="0.09"/>
+      <text x="88" y="20.5" text-anchor="middle">Single Go Binary</text>
+    </g>
+    <g transform="translate(396, 332)">
+      <rect width="194" height="32" rx="16" fill="#ffffff" fill-opacity="0.72" stroke="#0f172a" stroke-opacity="0.09"/>
+      <text x="97" y="20.5" text-anchor="middle">Outbound yamux Fleet</text>
+    </g>
+    <g transform="translate(604, 332)">
+      <rect width="194" height="32" rx="16" fill="#ffffff" fill-opacity="0.72" stroke="#0f172a" stroke-opacity="0.09"/>
+      <text x="97" y="20.5" text-anchor="middle">P2P Pals · 5-Layer Guard</text>
+    </g>
+    <g transform="translate(812, 332)">
+      <rect width="182" height="32" rx="16" fill="#ffffff" fill-opacity="0.72" stroke="#0f172a" stroke-opacity="0.09"/>
+      <text x="91" y="20.5" text-anchor="middle">Mobile PWA · Card 2.0</text>
+    </g>
+  </g>
+</svg>

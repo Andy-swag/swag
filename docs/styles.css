@@ -107,12 +107,56 @@ code, pre { font-family: var(--font-mono); }
   .reveal { opacity: 1; transform: none; transition: none; }
 }
 
-/* Top Ambient Wash */
+/* Top Ambient Apple Intelligence Aurora Wash */
 .hero-wash {
   position: relative;
+  overflow: hidden;
   background:
-    radial-gradient(ellipse 62% 44% at 24% -6%, var(--accent-soft), transparent 70%),
-    radial-gradient(ellipse 52% 40% at 84% 4%, var(--blue-soft), transparent 72%);
+    radial-gradient(ellipse 68% 48% at 18% -6%, rgba(59, 130, 246, 0.16), transparent 68%),
+    radial-gradient(ellipse 56% 44% at 84% 2%, rgba(168, 85, 247, 0.14), transparent 70%),
+    radial-gradient(ellipse 46% 36% at 54% 12%, var(--accent-soft), transparent 72%);
+  background-size: 130% 130%;
+  animation: appleAurora 16s ease-in-out infinite alternate;
+}
+@keyframes appleAurora {
+  0%   { background-position: 0% 0%; }
+  100% { background-position: 100% 35%; }
+}
+
+/* Apple-style Frosted Dynamic Typing Bar */
+.apple-typebar {
+  margin-top: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -10px rgba(79, 70, 229, 0.18);
+  font: 500 13.5px/1.4 var(--font-mono);
+  color: var(--ink);
+}
+.type-prompt { color: var(--blue); font-weight: 700; flex: none; }
+.type-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.type-caret {
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--blue);
+  flex: none;
+  animation: caretBlink 0.95s steps(2, start) infinite;
+}
+@keyframes caretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-wash, .type-caret { animation: none; }
 }
 
 /* Sticky Topbar */
