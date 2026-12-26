@@ -63,6 +63,11 @@
         <span class="body"><div class="name">自动化</div><div class="sub" id="nav-auto-sub">收件箱 · 定时 · 接入</div></span>
         <span class="count-pill" id="nav-queue" hidden></span>
       </a>
+      <button type="button" class="nav-item nav-btn" id="nav-peers">
+        <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        <span class="body"><div class="name">好友协作</div><div class="sub" id="nav-peers-sub">点对点直连 · 兼容 Collie</div></span>
+        <span class="count-pill attn" id="nav-peers-badge" hidden></span>
+      </button>
     </nav>
 
     <div class="side-scroll">
@@ -504,6 +509,8 @@
   </button>
 </dialog>
 
+<dialog class="modal peers-modal" id="peers-modal" aria-label="好友协作"></dialog>
+
 <div class="toasts" id="toasts"></div>
 
 <script>
@@ -524,6 +531,7 @@ setTimeout(function(){
 <script src="/quota.js"></script>
 <script src="/topic_lanes.js"></script>
 <script src="/wallpaper.js"></script>
+<script src="/peers.js"></script>
 <script src="/app.js"></script>
 <script src="/search_timeline.js"></script>
 </body>

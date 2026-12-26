@@ -28,6 +28,58 @@ CREATE TABLE IF NOT EXISTS workers  (name TEXT PRIMARY KEY, created_at INTEGER N
 CREATE TABLE IF NOT EXISTS entries  (id TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS entries_thread ON entries(thread, n);
 CREATE TABLE IF NOT EXISTS timers   (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS peers    (
+	id TEXT PRIMARY KEY,
+	hub_id TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	note TEXT NOT NULL DEFAULT '',
+	avatar TEXT NOT NULL DEFAULT '',
+	addrs TEXT NOT NULL DEFAULT '[]',
+	mode TEXT NOT NULL DEFAULT 'advise',
+	status TEXT NOT NULL DEFAULT 'active',
+	link_mode TEXT NOT NULL DEFAULT 'direct',
+	inbound_hash TEXT NOT NULL DEFAULT '',
+	auto_approve_send INTEGER NOT NULL DEFAULT 0,
+	protocol_ver INTEGER NOT NULL DEFAULT 2,
+	last_ok_at INTEGER NOT NULL DEFAULT 0,
+	last_active_at INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS peer_messages (
+	msg_id TEXT PRIMARY KEY,
+	peer_id TEXT NOT NULL,
+	topic_id TEXT NOT NULL DEFAULT '',
+	thread TEXT NOT NULL DEFAULT '',
+	direction TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'ask',
+	subject TEXT NOT NULL DEFAULT '',
+	body TEXT NOT NULL DEFAULT '',
+	in_reply_to TEXT NOT NULL DEFAULT '',
+	trigger_id TEXT NOT NULL DEFAULT '',
+	entry_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'received',
+	hop INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS peer_messages_peer_at ON peer_messages(peer_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS peer_outbox (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT NOT NULL UNIQUE,
+	peer_id TEXT NOT NULL,
+	event_type TEXT NOT NULL,
+	msg_id TEXT NOT NULL DEFAULT '',
+	payload TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS peer_outbox_peer_seq ON peer_outbox(peer_id, seq ASC);
+CREATE TABLE IF NOT EXISTS peer_blocklist (
+	hub_id TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	blocked_at INTEGER NOT NULL,
+	token_hash TEXT NOT NULL DEFAULT ''
+);
 `
 
 func openDB(path string) (*sql.DB, error) {

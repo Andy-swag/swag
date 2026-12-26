@@ -63,6 +63,7 @@ type Super struct {
 	missCount   map[string]int       // worker → consecutive ticks absent from liveAgents
 	pinnedCache map[string]*Entry    // older pinned entries resolved from SQLite
 	approvals   *approvalStore       // one-time outbound action approval tokens
+	peers       *PeerManager         // P2P peer hubs (Collie-compatible /api/peer/*)
 	notifyBuf   []notice
 	notifyAt    time.Time
 	lastReap    time.Time
@@ -103,6 +104,7 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	if sp.st, err = loadState(db, s.home); err != nil {
 		return nil, err
 	}
+	sp.peers = newPeerManager(sp)
 	return sp, nil
 }
 
@@ -275,6 +277,10 @@ func (sp *Super) Run(ctx context.Context) {
 	// (a handover, a dream, a restart) reads them fresh.
 	if err := sp.writeRouterFiles(); err != nil {
 		log.Printf("router files: %v", err)
+	}
+	if pm := sp.peerManager(); pm != nil {
+		pm.Start(ctx)
+		defer pm.Stop(2 * time.Second)
 	}
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
