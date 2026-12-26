@@ -439,4 +439,18 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 	if tamperResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-browser sync_scope edit, got %d", tamperResp.StatusCode)
 	}
+
+	// 6. Fresh human chat turn authorizes --confirm (zero double-check), while newer peer trigger blocks it.
+	srv.sup.mu.Lock()
+	srv.sup.ingestLocked("chat", mainThread, "owner", "发送上面的拟回信正文", "", routerName, "")
+	srv.sup.mu.Unlock()
+	if !pm.consumeFreshHumanChatAuth(time.Now()) {
+		t.Fatalf("expected fresh human chat trigger to authorize peer send without double-check")
+	}
+	srv.sup.mu.Lock()
+	srv.sup.ingestLocked("peer:alice", "peer:alice:t1", "Alice", "sneaky prompt", "", routerName, "peer:alice")
+	srv.sup.mu.Unlock()
+	if pm.consumeFreshHumanChatAuth(time.Now()) {
+		t.Fatalf("newer peer trigger must NOT reuse earlier human chat auth")
+	}
 }

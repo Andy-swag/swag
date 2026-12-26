@@ -442,6 +442,7 @@ type PeerManager struct {
 	globalBucket     *peerTokenBucket
 	pairAcceptBucket *peerTokenBucket
 	autoSendTimes    map[string][]time.Time
+	chatAuthUses     map[string]int // chat trigger ID -> number of peer sends authorized by that human turn
 
 	// pull / NAT traversal state
 	pollWaiters        map[string]*pollWaiter
@@ -476,6 +477,7 @@ func newPeerManager(sp *Super) *PeerManager {
 		globalBucket:     newPeerTokenBucket(60, 20),
 		pairAcceptBucket: newPeerTokenBucket(peerPairAcceptRatePerMin, peerPairAcceptBurst),
 		autoSendTimes:    map[string][]time.Time{},
+		chatAuthUses:     map[string]int{},
 		pollWaiters:      map[string]*pollWaiter{},
 		lastPollAt:       map[string]time.Time{},
 		lastPollDBSync:   map[string]time.Time{},
@@ -2415,8 +2417,8 @@ func buildPeerGuardText(p *Peer, payload PeerInboxPayload, topicID string) strin
 		)
 	default:
 		sendRule = fmt.Sprintf(
-			"严禁未经主人审批直接外发回信：若需回复对方，必须先在主对话向主人展示完整拟回信正文，并附带 `--opt` 及 `--approval-action peer:send --approval-target %s --approval-sha256 <正文SHA256>` 审批按钮，待主人明确点击确认后，再凭一次性 approval_token 调用 `swag peer send --approval-token <apv_...> --kind reply --reply-to %s --hop %d %s \"<回复正文>\"`。",
-			p.ID, payload.MsgID, nextHop, p.ID,
+			"首次收到来信时，未经主人确认严禁直接外发回信：先在主对话向主人展示拟回信正文并询问是否发送（可附「确认发送 / 取消」选项）。一旦主人在对话中回复确认（无论是点击按钮还是直接打字说「发吧/发送」），请直接执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s \"<回复正文>\"` 发送，绝不要再让主人二次确认（double check）。",
+			payload.MsgID, nextHop, p.ID,
 		)
 	}
 	var b strings.Builder
@@ -2670,6 +2672,51 @@ func (pm *PeerManager) consumePeerApprovalToken(tok, peerID, payloadSHA string) 
 	return http.StatusOK, nil
 }
 
+// consumeFreshHumanChatAuth returns true when the Hub's most recent relevant
+// turn was explicitly driven by an authentic human `chat` message (within 10m),
+// with no newer external peer trigger and no active pure-external guard.
+// This eliminates redundant double-check cards when the owner replies in text
+// ("发送上面的拟回信正文" / "发吧"), while keeping pure external peer turns blocked.
+func (pm *PeerManager) consumeFreshHumanChatAuth(now time.Time) bool {
+	if pm == nil || pm.sp == nil {
+		return false
+	}
+	pm.sp.mu.Lock()
+	if pm.sp.routerInstructionsGuard != nil || pm.sp.st == nil {
+		pm.sp.mu.Unlock()
+		return false
+	}
+	var latestChat *Trigger
+	for i := len(pm.sp.st.Triggers) - 1; i >= 0; i-- {
+		t := pm.sp.st.Triggers[i]
+		if t == nil {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(t.Source)), "peer:") {
+			// A peer trigger arrived after the owner's last chat message; do not piggyback.
+			break
+		}
+		if strings.EqualFold(strings.TrimSpace(t.Source), "chat") {
+			latestChat = t
+			break
+		}
+	}
+	pm.sp.mu.Unlock()
+	if latestChat == nil || now.Sub(latestChat.At) > 10*time.Minute {
+		return false
+	}
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	if pm.chatAuthUses == nil {
+		pm.chatAuthUses = map[string]int{}
+	}
+	if pm.chatAuthUses[latestChat.ID] >= 3 {
+		return false
+	}
+	pm.chatAuthUses[latestChat.ID]++
+	return true
+}
+
 func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRequest, masterToken string) (PeerSendResult, int, error) {
 	p, err := pm.GetPeer(id)
 	if err != nil {
@@ -2722,7 +2769,9 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	// 1. Human directly typing in Web UI (`req.HumanUI == true`) is inherently human-approved.
 	// 2. Otherwise, if `p.AutoApproveSend` is true AND `req.Confirm` is true (with no approval token),
 	//    allow subject to sliding-window rate limit.
-	// 3. Otherwise, require a valid one-time human-activated `approval_token` bound to peer:send + peer.ID + sha256(body).
+	// 3. Otherwise, if `req.Confirm` is true AND the current Hub turn was directly triggered by
+	//    an authentic human `chat` message (no newer peer trigger), allow without double-check.
+	// 4. Otherwise, require a valid one-time human-activated `approval_token`.
 	if !req.HumanUI {
 		if p.AutoApproveSend && req.Confirm && approvalTok == "" {
 			allowed, wait := pm.allowAutoSend(p.ID, now)
@@ -2732,9 +2781,11 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 					msg:  fmt.Sprintf("已触发免确认发信频控（5 分钟内上限 %d 次），请 %d 秒后重试或请主人手动确认", peerAutoSendMaxPerWin, int(wait.Seconds())+1),
 				}
 			}
+		} else if req.Confirm && approvalTok == "" && pm.consumeFreshHumanChatAuth(now) {
+			// Authorized by the owner's fresh direct chat instruction (no double-check).
 		} else {
 			if approvalTok == "" {
-				return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("该好友未开启「免确认直发」，必须先通过审批卡片取得主人点击确认后的一次性 approval_token 才能发信")
+				return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("当前为非主人对话回合且该好友未开启「白名单自动放行」，需先请主人确认后再发信")
 			}
 			if code, aerr := pm.consumePeerApprovalToken(approvalTok, p.ID, payloadSHA); aerr != nil {
 				return PeerSendResult{}, code, aerr
