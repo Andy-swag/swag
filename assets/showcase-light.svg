@@ -1,0 +1,258 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-label="Swag Desktop MacBook Control Deck and iPhone Mobile PWA Showcase">
+  <defs>
+    <linearGradient id="stageBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8f9fc"/>
+      <stop offset="50%" stop-color="#f2f4fa"/>
+      <stop offset="100%" stop-color="#f8f2f5"/>
+    </linearGradient>
+    <radialGradient id="glowL" cx="25%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="82%" cy="68%" r="50%">
+      <stop offset="0%" stop-color="#ec4899" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="macFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d4d8e2"/>
+      <stop offset="50%" stop-color="#eef0f6"/>
+      <stop offset="100%" stop-color="#cbd0dc"/>
+    </linearGradient>
+    <linearGradient id="iphoneFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3f434e"/>
+      <stop offset="45%" stop-color="#1e2028"/>
+      <stop offset="100%" stop-color="#2e313b"/>
+    </linearGradient>
+    <linearGradient id="userBub" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fdf2f6"/>
+      <stop offset="100%" stop-color="#fce7f0"/>
+    </linearGradient>
+    <filter id="macShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0f172a" flood-opacity="0.14"/>
+    </filter>
+    <filter id="phoneShadow" x="-15%" y="-10%" width="135%" height="125%">
+      <feDropShadow dx="0" dy="26" stdDeviation="22" flood-color="#0f172a" flood-opacity="0.28"/>
+    </filter>
+    <clipPath id="stageClip"><rect x="6" y="6" width="1188" height="628" rx="28"/></clipPath>
+    <clipPath id="macScreenClip"><rect x="46" y="54" width="884" height="516" rx="12"/></clipPath>
+    <clipPath id="phoneScreenClip"><rect x="874" y="102" width="272" height="498" rx="34"/></clipPath>
+  </defs>
+
+  <style>
+    .ui   { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Inter", sans-serif; }
+    .mono { font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace; }
+  </style>
+
+  <!-- Ambient Studio Backdrop -->
+  <g clip-path="url(#stageClip)">
+    <rect x="6" y="6" width="1188" height="628" rx="28" fill="url(#stageBg)"/>
+    <rect x="6" y="6" width="1188" height="628" fill="url(#glowL)"/>
+    <rect x="6" y="6" width="1188" height="628" fill="url(#glowR)"/>
+  </g>
+  <rect x="6.5" y="6.5" width="1187" height="627" rx="27.5" fill="none" stroke="#0f172a" stroke-opacity="0.08"/>
+
+  <!-- ═══════════════ MACBOOK PRO DESKTOP DECK ═══════════════ -->
+  <g filter="url(#macShadow)">
+    <!-- Outer Aluminum Bezel -->
+    <rect x="36" y="44" width="904" height="536" rx="20" fill="#18191e" stroke="url(#macFrame)" stroke-width="2.2"/>
+    <!-- Subtle Base Lip -->
+    <rect x="14" y="578" width="948" height="14" rx="7" fill="url(#macFrame)"/>
+    <rect x="424" y="578" width="128" height="5" rx="2.5" fill="#9ca3af" opacity="0.6"/>
+
+    <!-- Mac Screen Content -->
+    <g clip-path="url(#macScreenClip)">
+      <rect x="46" y="54" width="884" height="516" fill="#fcf8f8"/>
+
+      <!-- Window Chrome -->
+      <rect x="46" y="54" width="884" height="36" fill="#f7f1f2"/>
+      <line x1="46" y1="90" x2="930" y2="90" stroke="#e9dce0" stroke-width="1"/>
+      <circle cx="66" cy="72" r="4.8" fill="#ff5f57"/>
+      <circle cx="82" cy="72" r="4.8" fill="#febc2e"/>
+      <circle cx="98" cy="72" r="4.8" fill="#28c840"/>
+      <rect x="330" y="61" width="300" height="22" rx="7" fill="#ffffff" stroke="#e8dde1"/>
+      <text x="480" y="75.5" text-anchor="middle" class="mono" font-size="10.5" fill="#6b5b62">127.0.0.1:17788 · Swag Control Deck</text>
+
+      <!-- Left Sidebar -->
+      <rect x="46" y="90" width="218" height="480" fill="#faf3f4"/>
+      <line x1="264" y1="90" x2="264" y2="570" stroke="#ebe0e3" stroke-width="1"/>
+
+      <!-- Brand -->
+      <text x="64" y="118" class="ui" font-size="14" font-weight="700" fill="#2b1f24">Swag</text>
+      <text x="238" y="118" text-anchor="end" class="ui" font-size="16" fill="#9a878f">+</text>
+
+      <!-- Nav Item 1: Active Chat -->
+      <rect x="56" y="130" width="198" height="42" rx="10" fill="#f3e1e7"/>
+      <text x="72" y="148" class="ui" font-size="12" font-weight="600" fill="#2b1f24">和 Swag 对话</text>
+      <text x="72" y="163" class="ui" font-size="10" fill="#7c6870">Router 在线 · 2 个任务在跑</text>
+      <circle cx="240" cy="151" r="3.5" fill="#c8456f"/>
+
+      <!-- Nav Item 2: Automation -->
+      <text x="72" y="191" class="ui" font-size="12" font-weight="500" fill="#4b3c42">自动化</text>
+      <text x="72" y="205" class="ui" font-size="10" fill="#938189">待办 · 收件箱 · 定时</text>
+
+      <!-- Nav Item 3: P2P Pals -->
+      <rect x="56" y="216" width="198" height="38" rx="10" fill="#ffffff" fill-opacity="0.65" stroke="#eadce0"/>
+      <text x="72" y="233" class="ui" font-size="12" font-weight="600" fill="#2b1f24">好友协作 · Pals</text>
+      <text x="72" y="246" class="ui" font-size="9.5" fill="#7c6870">1 条好友申请待审批</text>
+      <rect x="232" y="226" width="16" height="16" rx="8" fill="#c8456f"/>
+      <text x="240" y="237.5" text-anchor="middle" class="ui" font-size="9.5" font-weight="700" fill="#ffffff">1</text>
+
+      <!-- Live Workers Section -->
+      <text x="64" y="280" class="ui" font-size="10.5" font-weight="600" fill="#9a878f">进行中 · 2 个在跑</text>
+      <g transform="translate(56, 290)">
+        <rect width="198" height="40" rx="9" fill="#ffffff" stroke="#eee3e6"/>
+        <circle cx="14" cy="20" r="3" fill="#10b981"/>
+        <text x="24" y="18" class="mono" font-size="10.5" font-weight="600" fill="#2b1f24">release-check</text>
+        <text x="24" y="31" class="mono" font-size="9.5" fill="#8b7a81">codex · gpu-node-1</text>
+      </g>
+      <g transform="translate(56, 336)">
+        <rect width="198" height="40" rx="9" fill="#ffffff" stroke="#eee3e6"/>
+        <circle cx="14" cy="20" r="3" fill="#3b82f6"/>
+        <text x="24" y="18" class="mono" font-size="10.5" font-weight="600" fill="#2b1f24">api-refactor</text>
+        <text x="24" y="31" class="mono" font-size="9.5" fill="#8b7a81">claude · macbook</text>
+      </g>
+
+      <!-- Recent Sessions Tabs -->
+      <text x="64" y="402" class="ui" font-size="10.5" font-weight="600" fill="#9a878f">最近对话</text>
+      <g transform="translate(58, 412)">
+        <rect width="58" height="20" rx="10" fill="#efe4e7"/>
+        <text x="29" y="13.5" text-anchor="middle" class="ui" font-size="9.5" fill="#6b5b62">全部 24</text>
+        <rect x="64" width="58" height="20" rx="10" fill="#ffffff" stroke="#e4d4d9"/>
+        <text x="93" y="13.5" text-anchor="middle" class="ui" font-size="9.5" font-weight="600" fill="#2b1f24">我的 10</text>
+        <rect x="128" width="64" height="20" rx="10" fill="#efe4e7"/>
+        <text x="160" y="13.5" text-anchor="middle" class="ui" font-size="9.5" fill="#6b5b62">Swag 14</text>
+      </g>
+      <text x="66" y="454" class="ui" font-size="11" fill="#4b3c42">Perf Audit · P2P Protocol</text>
+      <text x="66" y="476" class="ui" font-size="11" fill="#7c6870">Nightly Dream Compaction</text>
+
+      <!-- Sidebar Quota + Fleet Footer -->
+      <g transform="translate(58, 502)">
+        <rect width="194" height="34" rx="9" fill="#ffffff" stroke="#ebe0e3"/>
+        <circle cx="12" cy="12" r="3" fill="#10b981"/>
+        <text x="22" y="15.5" class="mono" font-size="9.5" font-weight="600" fill="#2b1f24">Model Pool · 7d</text>
+        <text x="184" y="15.5" text-anchor="end" class="mono" font-size="9.5" fill="#059669">剩 86%</text>
+        <rect x="10" y="23" width="174" height="4.5" rx="2.2" fill="#efe6e8"/>
+        <rect x="10" y="23" width="149" height="4.5" rx="2.2" fill="#10b981"/>
+      </g>
+      <circle cx="68" cy="554" r="3.5" fill="#10b981"/>
+      <text x="78" y="557.5" class="ui" font-size="10.5" fill="#6c5860">3/3 台电脑在线 · yamux 全通</text>
+
+      <!-- Main Chat Area -->
+      <!-- Header -->
+      <text x="284" y="114" class="ui" font-size="14" font-weight="700" fill="#2b1f24">Swag</text>
+      <rect x="330" y="101" width="68" height="18" rx="6" fill="#f3e9ec"/>
+      <text x="364" y="113.5" text-anchor="middle" class="mono" font-size="9.5" fill="#6c5860">router</text>
+      <text x="284" y="130" class="mono" font-size="10" fill="#8b7a81">● 空闲 · 34% / 70% 上下文 · .memory-history.git 已同步</text>
+
+      <!-- Worker Chips -->
+      <g transform="translate(284, 144)">
+        <rect width="150" height="24" rx="12" fill="#ffffff" stroke="#e9dce0"/>
+        <circle cx="14" cy="12" r="3" fill="#10b981"/>
+        <text x="24" y="15.5" class="mono" font-size="10" fill="#3a2d33">release-check · codex</text>
+        <rect x="158" width="142" height="24" rx="12" fill="#ffffff" stroke="#e9dce0"/>
+        <circle cx="172" cy="12" r="3" fill="#3b82f6"/>
+        <text x="182" y="15.5" class="mono" font-size="10" fill="#3a2d33">api-refactor · claude</text>
+      </g>
+
+      <!-- User Message Bubble -->
+      <g transform="translate(468, 186)">
+        <rect width="370" height="44" rx="16" fill="url(#userBub)" stroke="#f0d3df"/>
+        <text x="16" y="20" class="ui" font-size="11.5" fill="#2b1f24">把 release-check 派到 gpu-node-1 跑全量回归，</text>
+        <text x="16" y="36" class="ui" font-size="11.5" fill="#2b1f24">全绿后发审批卡等我拍板上线。</text>
+      </g>
+
+      <!-- Swag Reply Card with Approval Options + Inline Suggest -->
+      <g transform="translate(284, 246)">
+        <rect width="548" height="178" rx="16" fill="#ffffff" stroke="#ece0e4"/>
+        <text x="18" y="25" class="ui" font-size="12" font-weight="700" fill="#2b1f24">回归全绿（go test -race ./... + AST 架构护栏全部通过）</text>
+        <text x="18" y="46" class="ui" font-size="11" fill="#5b4a51">• gpu-node-1：单二进制交叉编译完成，敏感词扫描 0 命中</text>
+        <text x="18" y="64" class="ui" font-size="11" fill="#5b4a51">• P2P 好友防打探护栏：5 层隔离与一次性审批令牌验证通过</text>
+        <text x="18" y="84" class="ui" font-size="11" font-weight="600" fill="#2b1f24">是否立即推送 v0.9.65 并滚动更新全部在线节点？</text>
+
+        <!-- Approval Option Buttons -->
+        <rect x="18" y="98" width="166" height="30" rx="9" fill="#c8456f"/>
+        <text x="101" y="117" text-anchor="middle" class="ui" font-size="11" font-weight="600" fill="#ffffff">批准发布 v0.9.65</text>
+
+        <rect x="194" y="98" width="118" height="30" rx="9" fill="#faf4f6" stroke="#e5d3da"/>
+        <text x="253" y="117" text-anchor="middle" class="ui" font-size="11" font-weight="500" fill="#4b3c42">仅构建不发布</text>
+
+        <rect x="322" y="98" width="118" height="30" rx="9" fill="#faf4f6" stroke="#e5d3da"/>
+        <text x="381" y="117" text-anchor="middle" class="ui" font-size="11" font-weight="500" fill="#4b3c42">灰度单机观察</text>
+
+        <!-- Inline suggest Tab pill -->
+        <rect x="18" y="140" width="286" height="26" rx="13" fill="#f7f2f4" stroke="#e6d6dc" stroke-dasharray="3 2"/>
+        <text x="30" y="157" class="ui" font-size="10.5" fill="#6c5860">建议追问：上线后顺手核验各节点版本号</text>
+        <rect x="262" y="145" width="32" height="16" rx="5" fill="#ffffff" stroke="#dfd0d6"/>
+        <text x="278" y="156.5" text-anchor="middle" class="mono" font-size="9" fill="#6c5860">Tab</text>
+      </g>
+
+      <!-- Bottom Composer -->
+      <g transform="translate(284, 492)">
+        <rect width="548" height="62" rx="16" fill="#ffffff" stroke="#e7d6dc" stroke-width="1.2"/>
+        <text x="18" y="24" class="ui" font-size="11.5" fill="#9a878f">告诉 Swag 你要做什么…</text>
+        <text x="18" y="48" class="mono" font-size="10" fill="#6c5860">+ 派活   ● gpu-node-1 ▾   codex ▾   tier-strong ▾</text>
+        <circle cx="522" cy="40" r="13" fill="#c8456f"/>
+        <text x="522" y="44.5" text-anchor="middle" class="ui" font-size="13" font-weight="700" fill="#ffffff">↑</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ═══════════════ OVERLAPPING IPHONE 16 PRO (MOBILE PWA + CARD 2.0) ═══════════════ -->
+  <g filter="url(#phoneShadow)">
+    <!-- Titanium Bezel -->
+    <rect x="864" y="92" width="292" height="518" rx="44" fill="url(#iphoneFrame)" stroke="#6b7280" stroke-opacity="0.55" stroke-width="1.6"/>
+    <!-- Inner Screen -->
+    <g clip-path="url(#phoneScreenClip)">
+      <rect x="874" y="102" width="272" height="498" fill="#fdf9fa"/>
+
+      <!-- Status Bar + Dynamic Island -->
+      <text x="896" y="125" class="ui" font-size="11" font-weight="600" fill="#1f2937">21:30</text>
+      <rect x="968" y="112" width="84" height="22" rx="11" fill="#0f1116"/>
+      <text x="1124" y="125" text-anchor="end" class="ui" font-size="10.5" font-weight="600" fill="#1f2937">5G · 96%</text>
+
+      <!-- Mobile Header -->
+      <text x="892" y="158" class="ui" font-size="14" font-weight="700" fill="#2b1f24">Swag Mobile</text>
+      <rect x="1064" y="143" width="66" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+      <text x="1097" y="156.5" text-anchor="middle" class="ui" font-size="9.5" font-weight="600" fill="#059669">PWA 在线</text>
+
+      <!-- Feishu Card 2.0 In-Place Confirmed -->
+      <g transform="translate(888, 174)">
+        <rect width="244" height="172" rx="16" fill="#ffffff" stroke="#d1fae5" stroke-width="1.2"/>
+        <rect width="244" height="32" rx="16" fill="#ecfdf5"/>
+        <rect y="16" width="244" height="16" fill="#ecfdf5"/>
+        <text x="14" y="21" class="ui" font-size="11" font-weight="700" fill="#047857">✓ 已原位确认 · Card 2.0</text>
+        <text x="14" y="52" class="ui" font-size="11" font-weight="600" fill="#1f2937">release-check 回归全绿</text>
+        <text x="14" y="70" class="ui" font-size="10.5" fill="#4b5563">已执行：批准发布 v0.9.65</text>
+        <text x="14" y="88" class="mono" font-size="9.5" fill="#059669">hub-01 ✓ · gpu-node-1 ✓ · macbook ✓</text>
+
+        <rect x="12" y="104" width="220" height="26" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+        <text x="22" y="120.5" class="ui" font-size="10" fill="#94a3b8">自定义回复 Swag（无需跳浏览器）…</text>
+        <rect x="12" y="136" width="220" height="24" rx="8" fill="#10b981" fill-opacity="0.14"/>
+        <text x="122" y="151.5" text-anchor="middle" class="ui" font-size="10" font-weight="600" fill="#047857">WS 回调已同步至桌面端</text>
+      </g>
+
+      <!-- P2P Pals Guarded Card -->
+      <g transform="translate(888, 358)">
+        <rect width="244" height="104" rx="16" fill="#ffffff" stroke="#fde68a" stroke-width="1.2"/>
+        <text x="14" y="22" class="ui" font-size="11" font-weight="700" fill="#92400e">好友协作 · 隐私门禁拦截</text>
+        <text x="14" y="42" class="ui" font-size="10.5" fill="#374151">同事的 Collie 发来接口咨询</text>
+        <text x="14" y="58" class="ui" font-size="10" fill="#6b7280">已起草脱敏回复，等待你确认后外发</text>
+        <rect x="14" y="70" width="104" height="24" rx="8" fill="#111827"/>
+        <text x="66" y="85.5" text-anchor="middle" class="ui" font-size="10" font-weight="600" fill="#ffffff">过目并发送</text>
+        <rect x="126" y="70" width="104" height="24" rx="8" fill="#f3f4f6"/>
+        <text x="178" y="85.5" text-anchor="middle" class="ui" font-size="10" font-weight="500" fill="#374151">仅留便签</text>
+      </g>
+
+      <!-- Live Terminal Pill -->
+      <g transform="translate(888, 474)">
+        <rect width="244" height="62" rx="14" fill="#11131a"/>
+        <text x="14" y="20" class="mono" font-size="9.5" fill="#34d399">● gpu-node-1 · herdr live</text>
+        <text x="14" y="37" class="mono" font-size="9.5" fill="#e2e8f0">$ ./scripts/verify.sh</text>
+        <text x="14" y="52" class="mono" font-size="9.5" fill="#6ee7b7">ALL CHECKS PASSED (race + AST)</text>
+      </g>
+
+      <!-- Home Indicator -->
+      <rect x="964" y="584" width="92" height="4.5" rx="2.2" fill="#1f2937" opacity="0.28"/>
+    </g>
+  </g>
+</svg>

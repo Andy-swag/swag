@@ -8,31 +8,29 @@
   </picture>
 </a>
 
-<br/>
+<a href="https://andy-swag.github.io/swag/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/meta-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/meta-light.svg">
+    <img alt="Live Showcase · v0.9.65 · Go 1.24+ · Zero-Build Web UI · MIT" src="assets/meta-dark.svg" width="100%">
+  </picture>
+</a>
 
 <p>
-  <a href="https://andy-swag.github.io/swag/"><img src="https://img.shields.io/badge/Live%20Showcase-andy--swag.github.io-111827?style=for-the-badge&logo=safari&logoColor=white" alt="Live Showcase"></a>
-  <img src="https://img.shields.io/badge/Release-v0.9.65-4f46e5?style=for-the-badge" alt="Release v0.9.65">
-  <img src="https://img.shields.io/badge/Go-1.24%2B-0284c7?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.24+">
-  <img src="https://img.shields.io/badge/Web%20UI-Zero%20Build-059669?style=for-the-badge" alt="Zero Build UI">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-334155?style=for-the-badge" alt="MIT License"></a>
-</p>
-
-<p>
-  <a href="https://andy-swag.github.io/swag/"><strong>Interactive Showcase ↗</strong></a>
+  <a href="https://andy-swag.github.io/swag/"><strong>Showcase ↗</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#preview">Preview</a>
   &nbsp;&middot;&nbsp;
   <a href="#capabilities">Capabilities</a>
   &nbsp;&middot;&nbsp;
   <a href="#architecture">Architecture</a>
   &nbsp;&middot;&nbsp;
-  <a href="#privacy--p2p-pals">Privacy &amp; P2P Pals</a>
+  <a href="#privacy--p2p-pals">P2P Privacy</a>
   &nbsp;&middot;&nbsp;
   <a href="#quick-start">Quick Start</a>
   &nbsp;&middot;&nbsp;
   <a href="#cli-reference">CLI</a>
 </p>
-
-<br/>
 
 <p align="center">
   <strong>Self-hosted, single-binary Super Agent control deck.</strong><br/>
@@ -40,6 +38,21 @@
   controlled from Desktop Web, iOS/Android PWA, and in-place Feishu/Lark interactive cards.
 </p>
 
+</div>
+
+---
+
+## Preview
+
+<div align="center">
+  <a href="https://andy-swag.github.io/swag/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="assets/showcase-light.svg">
+      <img alt="Swag Desktop Control Deck & iPhone Mobile PWA Showcase" src="assets/showcase-dark.svg" width="100%">
+    </picture>
+  </a>
+  <p><sub>Sanitized Desktop Control Deck (MacBook) + Mobile PWA &amp; Feishu Card 2.0 (iPhone) — auto-adapts to GitHub Light &amp; Dark mode.</sub></p>
 </div>
 
 ---
