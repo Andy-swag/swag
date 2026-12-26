@@ -60,7 +60,12 @@ func (sp *Super) Seen(url string) {
 // Swag (you see them there).
 func (sp *Super) sendNotifications() {
 	sp.mu.Lock()
-	if len(sp.notifyBuf) == 0 || time.Since(sp.notifyAt) < 20*time.Second {
+	larkDirect := larkDirectReplyActive(time.Now())
+	pace := 20 * time.Second
+	if larkDirect {
+		pace = larkDirectNotifyPace
+	}
+	if len(sp.notifyBuf) == 0 || time.Since(sp.notifyAt) < pace {
 		sp.mu.Unlock()
 		return
 	}
@@ -89,7 +94,7 @@ func (sp *Super) sendNotifications() {
 			break
 		}
 	}
-	if looking && !urgent {
+	if looking && !urgent && !larkDirect {
 		return
 	}
 	if toLark {

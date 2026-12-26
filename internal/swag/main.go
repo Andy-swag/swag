@@ -109,6 +109,7 @@ func serve() {
 	go sup.Run(ctx)
 	go srv.watchEndings(ctx)
 	go srv.startLarkCardCallbackLoop(ctx, "")
+	go srv.startLarkIMReceiveLoop(ctx, "")
 
 	hs := &http.Server{Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

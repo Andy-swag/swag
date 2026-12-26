@@ -112,6 +112,7 @@ func runNode(args []string) {
 	defer stop()
 	nodeUI = startLocalUI(ctx, *ui, cfg.Hub)
 	go srv.startLarkCardCallbackLoop(ctx, cfg.Hub)
+	go srv.startLarkIMReceiveLoop(ctx, cfg.Hub)
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
