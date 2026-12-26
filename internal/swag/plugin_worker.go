@@ -116,8 +116,9 @@ func onlineMachineByName(s *Server, want string) *Machine {
 }
 
 // resolveRoleLaunchTarget resolves kind, target machine, and workDir for Router
-// or Dream. Plugin kinds targeting a remote node refuse to fall back silently
-// to Hub when the node is offline or hasn't advertised the plugin yet.
+// or Dream. Plugin kinds without a local plugin, or any role when Hub dispatch
+// is disabled in machine_policies, refuse to fall back silently to Hub when the
+// configured remote node is offline or fails workspace sync.
 func (sp *Super) resolveRoleLaunchTarget(ctx context.Context, kind, wantMachine string, pushWork bool) (resolvedKind, targetMachine, workDir string, err error) {
 	kind = strings.TrimSpace(kind)
 	wantMachine = strings.TrimSpace(wantMachine)
@@ -129,12 +130,21 @@ func (sp *Super) resolveRoleLaunchTarget(ctx context.Context, kind, wantMachine 
 			localHasPlugin = true
 		}
 	}
+	hubDispatchAllowed := true
+	if sp.st != nil {
+		sp.mu.Lock()
+		hubDispatchAllowed = sp.st.Settings.PolicyFor("hub", true).DispatchEnabled
+		sp.mu.Unlock()
+	}
 
 	if wantMachine != "" && wantMachine != "hub" && wantMachine != "local" {
 		m := onlineMachineByName(sp.s, wantMachine)
 		if m == nil {
 			if plugin && !localHasPlugin {
 				return "", "", "", fmt.Errorf("目标节点 %s 暂离线，等待重连后再启动 %s", wantMachine, kind)
+			}
+			if !hubDispatchAllowed {
+				return "", "", "", fmt.Errorf("目标节点 %s 暂离线，且 Hub 已关闭派单，等待重连后再启动 %s", wantMachine, kind)
 			}
 			log.Printf("role machine %s offline (falling back to hub)", wantMachine)
 		} else if plugin && m.Agents != nil && !slices.Contains(m.Agents, kind) {
@@ -146,6 +156,9 @@ func (sp *Super) resolveRoleLaunchTarget(ctx context.Context, kind, wantMachine 
 			} else {
 				if plugin && !localHasPlugin {
 					return "", "", "", fmt.Errorf("同步工作目录到 %s 失败（%v），暂不回落到无 %s 插件的 Hub", wantMachine, perr, kind)
+				}
+				if !hubDispatchAllowed {
+					return "", "", "", fmt.Errorf("同步工作目录到 %s 失败（%v），且 Hub 已关闭派单，暂不回落到 Hub", wantMachine, perr)
 				}
 				log.Printf("role machine %s sync failed (falling back to hub): %v", wantMachine, perr)
 			}
@@ -168,6 +181,42 @@ func (sp *Super) resolveRoleLaunchTarget(ctx context.Context, kind, wantMachine 
 		return "", "", "", fmt.Errorf("未识别或暂不可用的 agent 插件 %s", kind)
 	}
 	return resolvedKind, targetMachine, workDir, nil
+}
+
+var routerLaunchErrState = struct {
+	sync.Mutex
+	lastMsg    string
+	firstAt    time.Time
+	lastAlert  time.Time
+}{}
+
+// shouldEmitRouterLaunchError throttles repeated identical Router launch errors
+// (such as a remote MacBook briefly sleeping overnight) so Feishu isn't spammed
+// every 45s while Swag waits to reconnect.
+func shouldEmitRouterLaunchError(msg string, now time.Time) bool {
+	routerLaunchErrState.Lock()
+	defer routerLaunchErrState.Unlock()
+	if routerLaunchErrState.lastMsg != msg {
+		routerLaunchErrState.lastMsg = msg
+		routerLaunchErrState.firstAt = now
+		routerLaunchErrState.lastAlert = time.Time{}
+	}
+	if strings.Contains(msg, "暂离线") && now.Sub(routerLaunchErrState.firstAt) < 3*time.Minute {
+		return false
+	}
+	if !routerLaunchErrState.lastAlert.IsZero() && now.Sub(routerLaunchErrState.lastAlert) < 30*time.Minute {
+		return false
+	}
+	routerLaunchErrState.lastAlert = now
+	return true
+}
+
+func clearRouterLaunchError() {
+	routerLaunchErrState.Lock()
+	routerLaunchErrState.lastMsg = ""
+	routerLaunchErrState.firstAt = time.Time{}
+	routerLaunchErrState.lastAlert = time.Time{}
+	routerLaunchErrState.Unlock()
 }
 
 // sameAgentKind reports whether two agent kind names resolve to the same

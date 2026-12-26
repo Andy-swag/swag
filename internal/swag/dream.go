@@ -613,13 +613,25 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 
 func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	if ok && d.machine != "" {
-		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := sp.pullDreamWork(pctx, d.machine); err != nil {
-			log.Printf("dream pull from %s: %v", d.machine, err)
+		var pullErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			if attempt > 0 {
+				if sleepCtx(ctx, 2*time.Second) != nil {
+					break
+				}
+			}
+			pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			pullErr = sp.pullDreamWork(pctx, d.machine)
+			cancel()
+			if pullErr == nil {
+				break
+			}
+			log.Printf("dream pull from %s (attempt %d): %v", d.machine, attempt+1, pullErr)
+		}
+		if pullErr != nil {
 			d.failWhy = "回传记忆目录失败"
 			ok = false
 		}
-		cancel()
 	}
 	sp.closeWorkspaces(ctx, dreamLabel)
 	summary, skills, fixes, scripts, wikis := "", "", "", "", ""

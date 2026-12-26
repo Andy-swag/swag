@@ -27,8 +27,9 @@ import (
 //   4. Remote Lark CLI proxy (Hub → LarkMachine e.g. dev-node-1)
 
 const (
-	mirrorSubdir    = "memory-mirror"
-	dreamWorkSubdir = "dream-work"
+	mirrorSubdir     = "memory-mirror"
+	dreamWorkSubdir  = "dream-work"
+	maxSyncBodyBytes = 16 << 20
 )
 
 func safeRelPath(rel string) (string, bool) {
@@ -50,6 +51,9 @@ func collectDirFiles(root string, skipDotApple bool) map[string]string {
 			return nil
 		}
 		if d.IsDir() {
+			if name == ".git" || strings.HasSuffix(name, ".git") {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, err := filepath.Rel(root, p)
@@ -133,7 +137,7 @@ func (s *Server) nodeReceiveMemoryMirror(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		Files map[string]string `json:"files"`
 	}
-	if !decode(w, r, &body) {
+	if !decodeLimit(w, r, maxSyncBodyBytes, &body) {
 		return
 	}
 	dir := filepath.Join(swagDir(), mirrorSubdir)
@@ -153,7 +157,7 @@ func (s *Server) nodeDreamPush(w http.ResponseWriter, r *http.Request) {
 		Memory   map[string]string `json:"memory"`
 		Dreams   map[string]string `json:"dreams"`
 	}
-	if !decode(w, r, &body) {
+	if !decodeLimit(w, r, maxSyncBodyBytes, &body) {
 		return
 	}
 	work := filepath.Join(swagDir(), dreamWorkSubdir)

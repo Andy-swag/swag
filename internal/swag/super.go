@@ -854,9 +854,14 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 			if strings.Contains(err.Error(), "没装") {
 				msg += "。装上它，或在 自动化 → 设置 → Swag 自己 里换一个 agent"
 			}
-			sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+			if shouldEmitRouterLaunchError(msg, time.Now()) {
+				sp.addEntryLocked("event", mainThread, msg, routerName, "error")
+			} else {
+				log.Printf("router launch deferred: %s", msg)
+			}
 			return
 		}
+		clearRouterLaunchError()
 		sp.setPluginRouterPaneLocked(paneID, resolvedKind)
 		sp.routerFresh = true
 		where := ""

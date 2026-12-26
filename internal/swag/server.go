@@ -927,7 +927,18 @@ func securityHeaders(h http.Handler) http.Handler {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+	return decodeLimit(w, r, 1<<20, v)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, maxBytes int64, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(v); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+				"error": fmt.Sprintf("request body too large (limit %d bytes)", maxErr.Limit),
+			})
+			return false
+		}
 		writeJSON(w, 400, map[string]any{"error": "invalid JSON body"})
 		return false
 	}
