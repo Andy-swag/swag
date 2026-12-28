@@ -1,12 +1,11 @@
 package swag
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -49,7 +48,7 @@ func larkCardStorePath() string { return filepath.Join(swagDir(), "lark-cards.js
 func noticesToWire(ns []notice) []larkNoticeWire {
 	out := make([]larkNoticeWire, 0, len(ns))
 	for _, n := range ns {
-		out = append(out, larkNoticeWire{Tone: n.tone, Text: n.text, EntryID: n.entryID, Ref: n.ref, Re: n.re, Options: n.options, OptionURLs: n.optionURLs, Check: n.check})
+		out = append(out, larkNoticeWire{Tone: n.tone, Text: n.text, EntryID: n.entryID, Ref: n.ref, Re: n.re, Options: n.options, OptionURLs: n.optionURLs, Check: n.check, Approval: n.approval, LarkOwner: n.larkOwner})
 	}
 	return out
 }
@@ -57,7 +56,7 @@ func noticesToWire(ns []notice) []larkNoticeWire {
 func wireToNotices(ws []larkNoticeWire) []notice {
 	out := make([]notice, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, notice{tone: w.Tone, text: w.Text, entryID: w.EntryID, ref: w.Ref, re: w.Re, options: w.Options, optionURLs: w.OptionURLs, check: w.Check})
+		out = append(out, notice{tone: w.Tone, text: w.Text, entryID: w.EntryID, ref: w.Ref, re: w.Re, options: w.Options, optionURLs: w.OptionURLs, check: w.Check, approval: w.Approval, larkOwner: w.LarkOwner})
 	}
 	return out
 }
@@ -379,92 +378,8 @@ func hubFallbackBaseURL() string {
 	return ""
 }
 
-func (s *Server) startLarkCardCallbackLoop(ctx context.Context, hubBase string) {
-	backoff := 5 * time.Second
-	for ctx.Err() == nil {
-		bin, _, _, problem := lark.get(false)
-		if problem != "" || bin == "" {
-			larkCallbackActive.Store(false)
-			if sleepCtx(ctx, 2*time.Minute) != nil {
-				return
-			}
-			continue
-		}
-		started := time.Now()
-		err := s.runLarkCardConsumer(ctx, bin, hubBase)
-		larkCallbackActive.Store(false)
-		if ctx.Err() != nil {
-			return
-		}
-		if time.Since(started) > time.Minute {
-			backoff = 5 * time.Second
-		} else if backoff < 2*time.Minute {
-			backoff *= 2
-		}
-		if err != nil {
-			log.Printf("lark card callback consumer exited: %v (retry in %s)", err, backoff)
-		}
-		if sleepCtx(ctx, backoff) != nil {
-			return
-		}
-	}
-}
-
-func (s *Server) runLarkCardConsumer(ctx context.Context, bin, hubBase string) error {
-	cmd := exec.CommandContext(ctx, bin, "event", "consume", "card.action.trigger", "--as", "bot")
-	stdinR, stdinW := io.Pipe()
-	cmd.Stdin = stdinR
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdinW.Close()
-		return err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		stdinW.Close()
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		stdinW.Close()
-		return err
-	}
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			stdinW.Close()
-		case <-done:
-			stdinW.Close()
-		}
-	}()
-	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			line := sc.Text()
-			if strings.Contains(line, "[event] ready") && strings.Contains(line, "card.action.trigger") {
-				larkCallbackActive.Store(true)
-				log.Printf("lark card callback consumer ready")
-			}
-		}
-	}()
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64<<10), 2<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || !strings.HasPrefix(line, "{") {
-			continue
-		}
-		go s.handleLarkCardEvent(ctx, bin, hubBase, line)
-	}
-	<-stderrDone
-	err = cmd.Wait()
-	close(done)
-	return err
-}
-
 type larkCardAction struct {
+	Button  bool
 	EventID string
 	Token   string
 	CardID  string
@@ -538,42 +453,46 @@ func parseLarkCardAction(raw string) (larkCardAction, bool) {
 	if json.Unmarshal([]byte(ev.ActionValue), &val) != nil || strings.TrimSpace(val.Opt) == "" {
 		return larkCardAction{}, false
 	}
+	act.Button = true
 	act.CardID, act.Re, act.Text, act.URL, act.Summary = val.CardID, val.Re, strings.TrimSpace(val.Opt), val.URL, val.Summary
 	return act, true
 }
 
-func (s *Server) forwardLarkSay(ctx context.Context, hubBase, re, text string) error {
+func forwardLarkCardAction(ctx context.Context, hubBase string, act larkCardAction, requestID string) error {
+	cfg, ok := loadNodeConfig()
+	if !ok {
+		return errLarkWrongMachine
+	}
+	if hubBase == "" {
+		hubBase = cfg.Hub
+	}
 	base := strings.TrimRight(hubBase, "/")
-	tok := ""
-	if c, ok := loadNodeConfig(); ok {
-		if base == "" {
-			base = strings.TrimRight(c.Hub, "/")
+	var req *http.Request
+	var err error
+	if act.URL != "" {
+		u, parseErr := url.Parse(act.URL)
+		if parseErr != nil || u.RawQuery == "" {
+			return errLarkRejected
 		}
-		tok = c.Token
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/super/quick-reply?"+u.RawQuery, nil)
+	} else {
+		b, _ := json.Marshal(map[string]string{"text": act.Text, "re": act.Re, "request_id": requestID})
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/super/say", bytes.NewReader(b))
 	}
-	if base == "" || tok == "" {
-		return fmt.Errorf("missing hub base URL or node token")
-	}
-	b, _ := json.Marshal(map[string]any{"text": text, "re": re})
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, "POST", base+"/api/super/say", bytes.NewReader(b))
 	if err != nil {
-		return err
+		return errLarkRejected
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
-	direct := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	resp, err := direct.Do(req)
+	resp, err := larkHubClient.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("hub card delivery unavailable")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("hub /api/super/say returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+	if resp.StatusCode == http.StatusConflict {
+		return errLarkCardUnavailable
 	}
-	return nil
+	return checkLarkResponse(resp.StatusCode)
 }
 
 func (s *Server) handleLarkCardEvent(ctx context.Context, bin, hubBase, raw string) {
@@ -620,34 +539,35 @@ func (s *Server) handleLarkCardEvent(ctx context.Context, bin, hubBase, raw stri
 		}()
 	}
 
-	delivered := false
-	if !s.node && s.sup != nil {
-		s.applyQuickReply(act.Re, act.Text)
-		delivered = true
-	} else if hubBase != "" && act.URL != "" {
-		if u, err := url.Parse(act.URL); err == nil && u.RawQuery != "" {
-			target := strings.TrimRight(hubBase, "/") + "/api/super/quick-reply?" + u.RawQuery
-			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			req, _ := http.NewRequestWithContext(cctx, "GET", target, nil)
-			direct := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil}}
-			if resp, err := direct.Do(req); err == nil {
-				delivered = resp.StatusCode < 300
-				if !delivered {
-					log.Printf("lark card callback forward HTTP %d", resp.StatusCode)
-				}
-				resp.Body.Close()
-			} else {
-				log.Printf("lark card callback forward failed: %v", err)
-			}
-			cancel()
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	requestID := "lark:card:" + hashToken(dedupKey)
+	err := retryLarkDelivery(cctx, func() error {
+		owns, err := s.larkConsumerOwner(cctx, hubBase, "")
+		if err != nil {
+			return err
 		}
-	} else if err := s.forwardLarkSay(ctx, hubBase, act.Re, act.Text); err != nil {
-		log.Printf("lark card custom reply forward failed: %v", err)
-	} else {
-		delivered = true
+		if !owns {
+			return errLarkWrongMachine
+		}
+		if !s.node && s.sup != nil {
+			_, err = s.acceptLarkReply(act.Re, act.Text, act.Button)
+			return err
+		}
+		return forwardLarkCardAction(cctx, hubBase, act, requestID)
+	})
+	if err != nil {
+		larkCardSeenMu.Lock()
+		delete(larkCardSeen, dedupKey)
+		larkCardSeenMu.Unlock()
+		if errors.Is(err, errLarkCardUnavailable) && act.Token != "" {
+			body := renderLarkCard([]notice{{text: "这张卡片已处理或已失效。本次操作未提交，请返回 Swag 查看最新状态。"}}, "", "", nil)
+			s.updateLarkCardRaw(ctx, bin, act.Token, json.RawMessage(body))
+		}
+		log.Printf("lark card callback delivery failed: %v", err)
+		return
 	}
-
-	if delivered && act.Token != "" {
+	if act.Token != "" {
 		s.updateLarkCardConfirmed(ctx, bin, act)
 	}
 }

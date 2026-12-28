@@ -622,38 +622,46 @@ func streamDialer(open func() (net.Conn, error), kind string) func(ctx context.C
 // reports the agent idle the terminal is ready, so paste into the pane and
 // press enter instead.
 func (h *Herdr) Prompt(ctx context.Context, target, text string) error {
+	_, err := h.submitOnce(ctx, target, text, nil)
+	return err
+}
+
+// The first return value is true only for a rejection before any terminal
+// input. A timed-out RPC or a failed Enter after pasting is ambiguous.
+func (h *Herdr) submitOnce(ctx context.Context, target, text string, sameAgent func(Agent) bool) (bool, error) {
 	err := h.Call(ctx, "agent.prompt", map[string]any{"target": target, "text": text}, nil)
 	var he *HerdrError
 	if err == nil || !errors.As(err, &he) || (he.Code != "agent_not_found" && he.Code != "agent_not_ready") {
-		return err
+		return he != nil && he.Code == "agent_blocked", err
 	}
 	pane := target
 	if !strings.Contains(pane, ":") {
 		if pane = h.paneOfName(ctx, target); pane == "" {
-			return err
+			return true, err
 		}
 	}
 	var info struct {
-		Agent struct {
-			Status string `json:"agent_status"`
-		} `json:"agent"`
+		Agent Agent `json:"agent"`
 	}
 	if h.Call(ctx, "agent.get", map[string]any{"target": pane}, &info) != nil {
-		return err
+		return true, err
 	}
-	switch info.Agent.Status {
+	if sameAgent != nil && !sameAgent(info.Agent) {
+		return false, err
+	}
+	switch info.Agent.AgentStatus {
 	case "idle", "done":
 	case "working", "blocked":
-		return &HerdrError{Code: "agent_blocked", Message: "agent is " + info.Agent.Status}
+		return true, &HerdrError{Code: "agent_blocked", Message: "agent is " + info.Agent.AgentStatus}
 	default:
-		return err // still starting: let the caller retry
+		return true, err // still starting: let the caller retry
 	}
 	// herdr 0.8 also says "idle" while a dialog (folder trust, a permission
 	// question) is up; pasting there would answer it. Look first.
 	if h.ScreenAsks(ctx, pane) {
-		return &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
+		return true, &HerdrError{Code: "agent_blocked", Message: "agent is showing a question"}
 	}
-	return h.sendBracketedPrompt(ctx, pane, text)
+	return false, h.sendBracketedPrompt(ctx, pane, text)
 }
 
 var promptPasteEnterDelay = 300 * time.Millisecond

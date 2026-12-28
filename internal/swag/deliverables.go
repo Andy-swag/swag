@@ -517,10 +517,11 @@ func (s *Server) superDeliverableScope(w http.ResponseWriter, r *http.Request) {
 		kept = append(kept, "", fmt.Sprintf("- 复盘归属：周复盘（%s）", wk))
 	}
 	text := strings.TrimRight(strings.Join(kept, "\n"), "\n") + "\n"
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-		fail(w, err)
+	expect := revision(string(raw))
+	status, err := s.sup.saveLocalMemory(r.Context(), rel, text, &expect)
+	if err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
 		return
 	}
-	s.sup.PushRemoteRouterMemoryFile(r.Context(), rel, text)
-	writeJSON(w, 200, map[string]any{"ok": true, "task_file": rel, "scope": body.Scope})
+	writeJSON(w, 200, map[string]any{"ok": true, "task_file": rel, "scope": body.Scope, "sync": status})
 }

@@ -343,23 +343,24 @@ func shouldRestartWedgedRouter(now time.Time, wedged bool) bool {
 	return true
 }
 
+func routerWedged(a liveAgent) bool {
+	return !a.Ready && (a.Status == "unknown" || a.Status == "starting")
+}
+
 func (sp *Super) checkWedgedRouter(ctx context.Context, live map[string]liveAgent, queued []*Trigger) {
 	sp.mu.Lock()
-	paused := sp.st.Settings.Paused || sp.dream != nil || sp.handover != nil
+	paused := sp.st.Settings.Paused || sp.dream != nil || sp.handover != nil || sp.routerLaunching
 	sp.mu.Unlock()
 	if paused {
 		shouldRestartWedgedRouter(time.Now(), false)
 		return
 	}
 	a, alive := live[routerName]
-	wedged := alive && len(queued) > 0 && !a.Ready && (a.Status == "unknown" || a.Status == "starting")
+	wedged := alive && a.Pane != "" && len(queued) > 0 && routerWedged(a)
 	if !shouldRestartWedgedRouter(time.Now(), wedged) {
 		return
 	}
-	sp.mu.Lock()
-	sp.addEntryLocked("event", mainThread, "Swag 启动超时卡住，已自动重启恢复", routerName, "error")
-	sp.mu.Unlock()
-	_ = sp.RestartRouter(ctx)
+	_ = sp.restartRouter(ctx, a.Pane)
 }
 
 func isStartupBannerOnly(summary string) bool {
@@ -526,8 +527,15 @@ func formatDeliveryPrompt(target, sessionStart string, list []*Trigger, words in
 		}
 		fmt.Fprintf(&b, " · %s\n", t.At.Format("15:04"))
 		text := strings.TrimSpace(t.Text)
-		if r := []rune(text); len(r) > 700 {
-			text = string(r[:700]) + fmt.Sprintf(" … [spilled; run `swag show %s`]", t.ID)
+		limit := 700
+		if target == routerName && (t.Source == "chat" || strings.HasPrefix(text, "[Reply to e")) {
+			limit = 4096
+		}
+		if target == routerName && t.Source == "chat" {
+			fmt.Fprintf(&b, "  When replying directly to this human message use `swag reply --re %s`. Keep internal IDs, private context and credentials out of the reply.\n", t.ID)
+		}
+		if r := []rune(text); len(r) > limit {
+			text = string(r[:limit]) + fmt.Sprintf(" … [spilled; run `swag show %s` before acting]", t.ID)
 		}
 		b.WriteString(indent(text, "  "))
 		b.WriteString("\n")

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -17,12 +18,14 @@ import (
 
 const schema = `
 PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
+PRAGMA synchronous=FULL;
 CREATE TABLE IF NOT EXISTS kv       (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS triggers (id TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL,
                                      status TEXT NOT NULL, source TEXT NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS triggers_status ON triggers(status);
 CREATE INDEX IF NOT EXISTS triggers_thread ON triggers(thread, n);
+CREATE UNIQUE INDEX IF NOT EXISTS triggers_lark_dm ON triggers(json_extract(data,'$.key'))
+    WHERE source='chat' AND json_valid(data) AND json_extract(data,'$.key') GLOB 'lark:dm:*';
 CREATE TABLE IF NOT EXISTS threads  (id TEXT PRIMARY KEY, last_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workers  (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS entries  (id TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL);
@@ -84,7 +87,7 @@ CREATE TABLE IF NOT EXISTS peer_blocklist (
 `
 
 func openDB(path string) (*sql.DB, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -175,24 +178,35 @@ func loadState(db *sql.DB, home string) (*State, error) {
 	if v, ok := kv["read_cursor"]; ok {
 		st.ReadCursor = strings.TrimSpace(v)
 	}
+	if v := kv["router_health"]; v != "" {
+		_ = json.Unmarshal([]byte(v), &st.routerHealth)
+	}
 
-	var trig []*Trigger
-	err = loadRows(db, `SELECT data FROM (SELECT data, n FROM triggers ORDER BY n DESC LIMIT 600) ORDER BY n`, func(t *Trigger) { trig = append(trig, t) })
-	if err != nil {
+	if v := kv["worker_deliveries"]; v != "" {
+		if err := json.Unmarshal([]byte(v), &st.workerDeliveries); err != nil {
+			return nil, err
+		}
+	}
+	if err := loadRows(db, `SELECT data FROM triggers WHERE status IN ('queued','confirming') OR n IN
+		(SELECT n FROM triggers ORDER BY n DESC LIMIT ?) ORDER BY n`,
+		func(t *Trigger) { st.Triggers = append(st.Triggers, t) }, historyWindow); err != nil {
 		return nil, err
 	}
-	// Anything still queued but older than the working set is pulled in too.
-	seen := map[string]bool{}
-	for _, t := range trig {
-		seen[t.ID] = true
+	if err := loadRows(db, `SELECT data FROM (SELECT data,n FROM entries ORDER BY n DESC LIMIT ?) ORDER BY n`,
+		func(e *Entry) { st.Entries = append(st.Entries, e) }, historyWindow); err != nil {
+		return nil, err
 	}
-	loadRows(db, `SELECT data FROM triggers WHERE status='queued' ORDER BY n`, func(t *Trigger) {
-		if !seen[t.ID] {
-			trig = append([]*Trigger{t}, trig...)
+	if len(st.Entries) == historyWindow {
+		var history []*Entry
+		err := loadRows(db, `SELECT data FROM entries WHERE n < ? AND at >= ?
+			AND (json_extract(data,'$.check') OR json_array_length(data,'$.options') > 0
+			OR json_extract(data,'$.re.entry') IS NOT NULL) ORDER BY n`,
+			func(e *Entry) { history = append(history, e) }, idNum(st.Entries[0].ID), time.Now().Add(-pendingMaxAge).Unix())
+		if err != nil {
+			return nil, err
 		}
-	})
-	st.Triggers = trig
-	loadRows(db, `SELECT data FROM (SELECT data, n FROM entries ORDER BY n DESC LIMIT 600) ORDER BY n`, func(e *Entry) { st.Entries = append(st.Entries, e) })
+		st.olderPending = st.openCards(history, time.Now())
+	}
 	loadRows(db, `SELECT data FROM threads ORDER BY last_at DESC LIMIT 500`, func(t *Thread) { st.Threads[t.ID] = t })
 	loadRows(db, `SELECT data FROM workers`, func(w *Worker) { st.Workers[w.Name] = w })
 	loadRows(db, `SELECT data FROM timers`, func(t *Timer) { st.Timers = append(st.Timers, t) })
@@ -239,6 +253,8 @@ func saveState(db *sql.DB, st *State, deletedTimers []string) error {
 	}
 	put(`INSERT INTO kv(k,v) VALUES('pinned',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, js(pinned))
 	put(`INSERT INTO kv(k,v) VALUES('read_cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, st.ReadCursor)
+	put(`INSERT INTO kv(k,v) VALUES('router_health',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, js(st.routerHealth))
+	put(`INSERT INTO kv(k,v) VALUES('worker_deliveries',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, js(st.workerDeliveries))
 	for _, t := range st.Triggers {
 		put(`INSERT INTO triggers(id,n,at,status,source,thread,data) VALUES(?,?,?,?,?,?,?)
 		     ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data`,

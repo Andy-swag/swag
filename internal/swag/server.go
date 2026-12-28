@@ -31,6 +31,8 @@ type Server struct {
 	auths *Auth // hub only: paired devices and computers
 	node  bool  // serving the node API inside a tunnel (no auth, no super)
 
+	nodeID string // assigned by the Hub when pairing a node
+
 	port       int      // hub only: listening port, for addresses
 	publicURLs []string // hub only: addresses given with -url, shown first
 
@@ -150,6 +152,7 @@ func (s *Server) NodeRoutes() http.Handler {
 	mux := http.NewServeMux()
 	s.machineRoutes(mux, func(h http.HandlerFunc) http.Handler { return h })
 	s.nodeRoutesExtra(mux)
+	mux.HandleFunc("POST "+workerReceiptPath, s.nodeWorkerDelivery)
 	return mux
 }
 
@@ -194,7 +197,12 @@ var webBuildOnce struct {
 func (s *Server) webBuild() string {
 	webBuildOnce.Do(func() {
 		h := sha256.New()
-		for _, p := range []string{"index.html", "app.js", "app.css", "peers.js"} {
+		files, _ := fs.ReadDir(s.web, ".")
+		for _, file := range files {
+			p := file.Name()
+			if !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") && p != "index.html" && !strings.HasSuffix(p, ".svg") && !strings.HasSuffix(p, ".webmanifest") {
+				continue
+			}
 			b, _ := fs.ReadFile(s.web, p)
 			h.Write(b)
 		}

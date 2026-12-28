@@ -9,7 +9,13 @@ Executable map of Swag's core capabilities, boundaries, and verification command
 | **Role & Auth Profiles (AK)** | `store.go` (`RoleProfile`), `profiles.go` (`~/.swag/profiles.json`) | `web/app.js` (`#settings-form`) | `TestBuildEnvExportCmd` · `TestArchSingleAgentStartPath` |
 | **Unified Agent Launch & Pre-Trust** | `server.go` (`startAgentWithProfile`), `trust.go` (`trustAgyFolder`, `trustClaudeBypass`) | `web/app.js` (`#t-model`, `#d-head`) | `TestArchSingleAgentStartPath` · `trust_test.go` |
 | **Timers (Machine / Group / Role)** | `store.go` (`Timer`), `super.go` (`tick`), `superapi.go` (`superAddTimer`) | `web/app.js` (`#timer-form`) | `swag timer ls` |
-| **Remote Dream & Memory Mirror** | `dream.go` (`StartDream`, `finishDream`), `sync.go` (`SyncMemoryMirrors`) | `web/app.js` (`data-act="sync-mirror"`, `#x-dream-pin`) | `TestDirMirrorSyncAndPrune` · `ls ~/.swag/memory-mirror/` |
+| **Main chat and pending decisions** | `conversation.go`, `conversation_api.go`, `msg_lifecycle.go` | `web/workspace.js`, `web/chat_engine.js` | `TestConversation`, `TestPending` |
+| **Scoped outbound approval and fixed replies** | `approvals.go`, `peer_approval.go` | `web/peers.js`, `web/panels.js` | `TestApproval`, `TestPeerScopeApprovalAndPairingIsolation` |
+| **Router and worker recovery** | `router_lifecycle.go`, `worker_launch.go` | `web/workspace.js` | `TestRouterRecovery`, `TestWorkerLaunch`, `TestReusedWorkerName` |
+| **Worker delivery receipts** | `worker_delivery.go`, `worker_receipt.go` | `web/activity.js` | `TestWorkerDelivery` |
+| **Inbound Lark messages** | `lark_inbox.go`, `lark_consumer.go`, `lark_im_bridge.go`, `lark_callback.go` | `web/app.js` | `TestLarkConsumer`, `TestLarkDMInbox`, `TestLarkInbound`, `TestLarkDirectReply` |
+| **Offline edits and conflict resolution** | `memory_sync.go`, `memory_conflict.go` | `web/workspace.js` | `TestMemoryOfflineRecoveryAndConcurrentEdit` |
+| **Remote Dream & Memory Mirror** | `dream.go`, `dream_sync.go`, `sync.go` | `web/app.js` (`data-act="sync-mirror"`, `#x-dream-pin`) | `TestDirMirrorSyncAndPrune` · `ls ~/.swag/memory-mirror/` |
 | **Feishu/Lark Notifications (Proxy)** | `lark.go`, `sync.go` (`larkNotify`, `larkStatus`) | `web/app.js` (`data-act="lark-test"`) | `TestArchSingleLarkSendPath` · `lark_test.go` |
 | **External Sessions (`tmux`/Desktop)** | `external.go` (`locateExternal`), `desktop.go` | `web/app.js` (`#v-ext`) | `TestLocateExternalCodexResumeSameCwd` |
 | **Token & Usage Dashboard** | `usage.go` (`scanLocalUsage`, `superUsage`, `nodeUsage`) | `web/panels.js` (`renderUsage`) | `TestScanCodexAndClaudeUsage` · `GET /api/super/usage` |

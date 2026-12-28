@@ -26,7 +26,7 @@ func (sp *Super) workerHasSubscriptionLocked(name string) bool {
 
 func (sp *Super) workerHasQueuedTriggerLocked(name string) bool {
 	for _, t := range sp.st.Triggers {
-		if t.Status != "queued" {
+		if t.Status != "queued" && t.Status != "confirming" {
 			continue
 		}
 		for _, target := range t.Targets {
@@ -229,7 +229,7 @@ func (s *Server) superWorkersReap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "reaped": reaped, "manual_reaped": manual, "count": len(reaped)})
 }
 
-func (sp *Super) dupRecentUserSayLocked(text string, re *Quote) *Entry {
+func (sp *Super) dupRecentUserSayLocked(text string, re *Quote, ref, requestID string) *Entry {
 	wantRe := ""
 	if re != nil {
 		wantRe = re.Entry
@@ -237,7 +237,7 @@ func (sp *Super) dupRecentUserSayLocked(text string, re *Quote) *Entry {
 	now := time.Now()
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
-		if now.Sub(e.At) > 3*time.Second {
+		if requestID == "" && now.Sub(e.At) > 3*time.Second {
 			break
 		}
 		if e.Role != "user" {
@@ -247,7 +247,7 @@ func (sp *Super) dupRecentUserSayLocked(text string, re *Quote) *Entry {
 		if e.Re != nil {
 			gotRe = e.Re.Entry
 		}
-		if e.Text == text && gotRe == wantRe {
+		if e.Text == text && gotRe == wantRe && e.Ref == ref && e.RequestID == requestID {
 			return e
 		}
 	}

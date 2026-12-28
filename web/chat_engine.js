@@ -409,7 +409,7 @@
       const id = drawer.focusId || drawer.rootId;
       if (id) ctx?.jumpToEntry?.(id);
     });
-    el.querySelector("#td-thread").addEventListener("click", (ev) => {
+    el.querySelector("#td-thread").addEventListener("click", async (ev) => {
       const foldBtn = ev.target.closest("[data-td-fold]");
       if (foldBtn) {
         const id = foldBtn.dataset.tdFold;
@@ -425,7 +425,9 @@
         grp.dataset.busy = "1";
         const id = grp.dataset.entry, text = optBtn.dataset.opt;
         const e = ctx?.chatEntries?.().find((x) => x.id === id);
-        ctx?.sendSuper?.(text, e ? { entry: e.id, who: "Swag", text: e.text } : { entry: id, who: "Swag", text: "" }, false, { keepScroll: true });
+        try { await ctx.sendSuper(text, e ? { entry: e.id, who: "Swag", text: e.text } : { entry: id, who: "Swag", text: "" }, false, { keepScroll: true, approvalPick: true }); }
+        catch (err) { ctx.toast(err.message, "attn"); }
+        finally { delete grp.dataset.busy; renderTopic(); }
         return;
       }
       const ackBtn = ev.target.closest(".reply-ack[data-ack]");
@@ -508,6 +510,7 @@
           <div class="msg assistant" data-id="${esc(e.id || "")}">
             <div class="td-msg-content">${ctx.md(e.text)}${ctx.imagesIn(e.text)}</div>
             ${foldBtn}
+            ${open && ctx.activePending().some(p => p.id === e.id) ? SwagUI.choices(e, esc, false, true) : ""}
             <div class="td-foot">${tStr}</div>
           </div></div>`;
       }
@@ -720,13 +723,14 @@
     let answer = "";
     for (let j = idx + 1; j < allEntries.length; j++) {
       const next = allEntries[j];
-      if (next.role === "user" && next.re?.entry === e.id) {
+      if (next.role === "user" && !next.external && next.re?.entry === e.id) {
         answer = String(next.text || "").replace(/\s+/g, " ").trim();
         break;
       }
     }
     const shortAns = answer ? (answer.length > 26 ? answer.slice(0, 26) + "…" : answer) : "";
-    const label = shortAns ? `✓ 已回复：${shortAns}` : "✓ 已处理";
+    const label = shortAns ? `✓ 已回复：${shortAns}` : (SwagUI.sensitive(e) ? "审批已关闭" : "已收起或过期");
+    if (SwagUI.sensitive(e)) return `<div class="reply-resolved">${esc(label)}</div>`;
     return `<div class="reply-resolved" data-entry="${esc(e.id)}"><span class="reply-resolved-txt" title="${esc(answer)}">${esc(label)}</span><button type="button" class="reply-reopen" data-reopen-opts="${esc(e.id)}">展开原选项</button></div>`;
   }
 

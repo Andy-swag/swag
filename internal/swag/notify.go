@@ -55,49 +55,80 @@ func (sp *Super) Seen(url string) {
 	sp.mu.Unlock()
 }
 
-// sendNotifications paces outgoing notifications: messages are coalesced and
-// sent at most every 20 seconds, and not at all while you are looking at
-// Swag (you see them there).
+func (sp *Super) queueEntryNotifyLocked(e *Entry) {
+	settings := sp.st.Settings
+	if settings.NotifyWebhook == "" && !settings.NotifyLark {
+		return
+	}
+	n := notice{tone: e.Tone, text: e.Text, entryID: e.ID, ref: e.Ref, re: e.Re, options: e.Options, check: e.Check, approval: e.Approval}
+	if e.Role == "swag" && e.Re != nil && e.Re.Entry != "" {
+		user := sp.entryForPinLocked(e.Re.Entry)
+		if user != nil && user.Role == "user" && user.LarkMessageID != "" {
+			if !settings.NotifyLark || user.LarkMachine == "" {
+				return
+			}
+			n.larkMachine, n.larkOwner = user.LarkMachine, user.LarkOwner
+			if e.Thread == "" || e.Thread == mainThread {
+				n.directUntil = user.At.Add(larkDirectReplyWindow)
+			}
+		}
+	}
+	if settings.NotifyLevel == "quiet" && e.Role == "swag" && !n.needsYou() && !time.Now().Before(n.directUntil) {
+		return
+	}
+	sp.notifyBuf = append(sp.notifyBuf, n)
+}
+
+func matchingLarkNotices(ns []notice, matches func(notice) bool) []notice {
+	out := make([]notice, 0, len(ns))
+	for _, n := range ns {
+		if matches(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// The two-second save tick can drain replies to a DM independently of the
+// ordinary 20-second batch. A private quote never goes to a generic webhook.
 func (sp *Super) sendNotifications() {
 	sp.mu.Lock()
-	larkDirect := larkDirectReplyActive(time.Now())
-	pace := 20 * time.Second
-	if larkDirect {
-		pace = larkDirectNotifyPace
-	}
-	if len(sp.notifyBuf) == 0 || time.Since(sp.notifyAt) < pace {
+	if len(sp.notifyBuf) == 0 {
 		sp.mu.Unlock()
 		return
 	}
+	now := time.Now()
+	normalDue := now.Sub(sp.notifyAt) >= 20*time.Second
+	looking := now.Sub(sp.seenAt) < 75*time.Second
+	settings := sp.st.Settings
 	pend := sp.pendingIDsLocked()
-	notices := make([]notice, 0, len(sp.notifyBuf))
+	var notices, webhook, keep []notice
 	for _, n := range sp.notifyBuf {
 		if (len(n.options) > 0 || n.check) && n.entryID != "" && !pend[n.entryID] {
 			continue
 		}
-		notices = append(notices, n)
-	}
-	sp.notifyBuf, sp.notifyAt = nil, time.Now()
-	if len(notices) == 0 {
-		sp.mu.Unlock()
-		return
-	}
-	text := noticesText(notices)
-	url, toLark := sp.st.Settings.NotifyWebhook, sp.st.Settings.NotifyLark
-	looking := time.Since(sp.seenAt) < 75*time.Second
-	link := sp.s.externalWebBaseURL(sp.seenURL)
-	sp.mu.Unlock()
-	urgent := false
-	for _, n := range notices {
-		if n.needsYou() {
-			urgent = true
-			break
+		direct := now.Before(n.directUntil)
+		if !direct {
+			if !normalDue {
+				keep = append(keep, n)
+				continue
+			}
+			sp.notifyAt = now
+			if !n.needsYou() && (looking || (settings.NotifyLevel == "quiet" && !n.directUntil.IsZero())) {
+				continue
+			}
+		}
+		if settings.NotifyLark {
+			notices = append(notices, n)
+		}
+		if settings.NotifyWebhook != "" && n.larkMachine == "" && !direct {
+			webhook = append(webhook, n)
 		}
 	}
-	if looking && !urgent && !larkDirect {
-		return
-	}
-	if toLark {
+	sp.notifyBuf = keep
+	link := sp.s.externalWebBaseURL(sp.seenURL)
+	sp.mu.Unlock()
+	if len(notices) > 0 {
 		base := strings.TrimRight(link, "/")
 		if base == "" || isLoopbackOrigin(base) {
 			if sp.s != nil {
@@ -126,19 +157,24 @@ func (sp *Super) sendNotifications() {
 			log.Printf("notify lark: %v", err)
 		}
 	}
-	if url == "" {
+	if len(webhook) == 0 {
 		return
 	}
+	text := noticesText(webhook)
 	body, _ := json.Marshal(map[string]any{
 		"msg_type": "text", "content": map[string]string{"text": text}, // Feishu/Lark bot
 		"text": text, // Slack-style
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", settings.NotifyWebhook, bytes.NewReader(body))
+	if err != nil {
+		log.Printf("notify: invalid webhook URL")
+		return
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if resp, err := http.DefaultClient.Do(req); err != nil {
-		log.Printf("notify: %v", err)
+		log.Printf("notify: webhook delivery failed")
 	} else {
 		resp.Body.Close()
 	}
@@ -151,7 +187,7 @@ func (sp *Super) Show(id string) (string, bool) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	var b strings.Builder
-	if t := sp.st.trigger(id); t != nil {
+	if t := sp.lookupTriggerLocked(id); t != nil {
 		fmt.Fprintf(&b, "trigger %s\nsource: %s  thread: %s  from: %s  at: %s  status: %s  action: %s\n", t.ID, t.Source, t.Thread, t.From, t.At.Format(time.RFC3339), t.Status, t.Action)
 		if t.Ref != "" {
 			fmt.Fprintf(&b, "ref: %s\n", t.Ref)

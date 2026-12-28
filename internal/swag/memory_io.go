@@ -28,14 +28,15 @@ var allowedMemoryExts = map[string]bool{
 
 // MemoryImportResult summarizes a dry-run or applied memory ZIP import.
 type MemoryImportResult struct {
-	OK        bool     `json:"ok"`
-	DryRun    bool     `json:"dry_run,omitempty"`
-	Mode      string   `json:"mode"`
-	Added     []string `json:"added"`
-	Updated   []string `json:"updated"`
-	Unchanged []string `json:"unchanged"`
-	Removed   []string `json:"removed"`
-	Skipped   []string `json:"skipped,omitempty"`
+	Sync      *memoryStatus `json:"sync,omitempty"`
+	OK        bool          `json:"ok"`
+	DryRun    bool          `json:"dry_run,omitempty"`
+	Mode      string        `json:"mode"`
+	Added     []string      `json:"added"`
+	Updated   []string      `json:"updated"`
+	Unchanged []string      `json:"unchanged"`
+	Removed   []string      `json:"removed"`
+	Skipped   []string      `json:"skipped,omitempty"`
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -157,6 +158,10 @@ func exportMemoryZip(memDir string, w io.Writer) (int, error) {
 }
 
 func importMemoryZip(memDir string, raw []byte, replace, dryRun bool) (*MemoryImportResult, error) {
+	return applyMemoryZip(memDir, raw, replace, dryRun, nil)
+}
+
+func applyMemoryZip(memDir string, raw []byte, replace, dryRun bool, beforeWrite func(revisions) error) (*MemoryImportResult, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("invalid zip archive: %w", err)
@@ -181,7 +186,7 @@ func importMemoryZip(memDir string, raw []byte, replace, dryRun bool) (*MemoryIm
 		}
 		name := filepath.ToSlash(strings.TrimPrefix(f.Name, "./"))
 		name = strings.TrimPrefix(name, "memory/")
-		if !isAllowedMemoryRel(name) {
+		if filepath.ToSlash(filepath.Clean(name)) != name || !isAllowedMemoryRel(name) {
 			res.Skipped = append(res.Skipped, f.Name)
 			continue
 		}
@@ -205,6 +210,9 @@ func importMemoryZip(memDir string, raw []byte, replace, dryRun bool) (*MemoryIm
 			return nil, fmt.Errorf("archive exceeds %d MB uncompressed limit", memZipMaxBytes>>20)
 		}
 		incoming[name] = b
+	}
+	if replace && len(incoming) == 0 {
+		return nil, fmt.Errorf("压缩包内没有可导入的记忆文件，已取消替换")
 	}
 
 	existing := map[string][]byte{}
@@ -254,20 +262,30 @@ func importMemoryZip(memDir string, raw []byte, replace, dryRun bool) (*MemoryIm
 	if dryRun {
 		return res, nil
 	}
-	if err := os.MkdirAll(memDir, 0o700); err != nil {
-		return nil, err
+	before := revisions{}
+	for _, changes := range [][]string{res.Added, res.Updated, res.Removed} {
+		for _, rel := range changes {
+			if b, ok := existing[rel]; ok {
+				before[rel] = revision(string(b))
+			} else {
+				before[rel] = ""
+			}
+		}
 	}
-	for _, rel := range append(append([]string(nil), res.Added...), res.Updated...) {
-		dst := filepath.Join(memDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if beforeWrite != nil {
+		if err := beforeWrite(before); err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(dst, incoming[rel], 0o600); err != nil {
+	}
+	for _, rel := range append(append([]string(nil), res.Added...), res.Updated...) {
+		if err := updateVersion(filepath.Join(memDir, rel), before[rel], string(incoming[rel]), false); err != nil {
 			return nil, err
 		}
 	}
 	for _, rel := range res.Removed {
-		_ = os.Remove(filepath.Join(memDir, filepath.FromSlash(rel)))
+		if err := updateVersion(filepath.Join(memDir, rel), before[rel], "", true); err != nil {
+			return nil, err
+		}
 	}
 	return res, nil
 }
@@ -343,17 +361,16 @@ func (s *Server) superMemoryImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sp.PullRemoteRouterMemory(r.Context(), false)
-	res, err := importMemoryZip(sp.memDir(), raw, replace, dryRun)
+	sp.memSync.Lock()
+	defer sp.memSync.Unlock()
+	res, err := applyMemoryZip(sp.memDir(), raw, replace, dryRun, sp.rememberMemoryBase)
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
 	if !dryRun {
-		for _, rel := range append(append([]string(nil), res.Added...), res.Updated...) {
-			if b, rerr := os.ReadFile(filepath.Join(sp.memDir(), filepath.FromSlash(rel))); rerr == nil {
-				sp.PushRemoteRouterMemoryFile(r.Context(), rel, string(b))
-			}
-		}
+		status := sp.refreshMemoryLocked(r.Context(), true)
+		res.Sync = &status
 		go sp.SyncMemoryMirrors(context.Background())
 	}
 	writeJSON(w, 200, res)

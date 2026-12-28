@@ -643,15 +643,22 @@ func (s *Server) transcriptFor(key, pane string, a agentDetail, cache map[string
 	if a.Session != nil {
 		sessKind, value = a.Session.Kind, a.Session.Value
 	}
-	ck := key + "|" + kind + "|" + sessKind + ":" + value
-	if tr := cache[ck]; tr != nil {
+	ck := key + "|" + pane + "|" + kind + "|" + sessKind + ":" + value
+	tr := cache[ck]
+	if tr != nil && (kind != "agy" || value != "") {
 		return tr
 	}
+	// An agy pane without a session id may have acquired a different claim
+	// since the last poll, including when the launch time arrived late.
 	path, format := s.findTranscript(kind, sessKind, value, pane, deref(a.Cwd))
 	if path == "" {
+		delete(cache, ck)
 		return nil
 	}
-	tr := newTranscript(path, format)
+	if tr != nil && (tr.path == path || (format == "agy" && filepath.Dir(tr.path) == filepath.Dir(path))) {
+		return tr
+	}
+	tr = newTranscript(path, format)
 	cache[ck] = tr
 	return tr
 }
@@ -1078,7 +1085,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if err == nil && kind != "" {
-			if next := s.transcriptFor(id, id, info.Agent, cache); next != tr && next != nil {
+			if next := s.transcriptFor(id, id, info.Agent, cache); next != tr {
 				tr, lastLog = next, ""
 				if !send("reset", map[string]any{}) {
 					cancel()

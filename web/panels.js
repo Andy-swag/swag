@@ -814,7 +814,7 @@
         due: bg.querySelector("[data-tf=due]").value.trim(),
         link: bg.querySelector("[data-tf=link]").value.trim(),
         detail: bg.querySelector("[data-tf=detail]").value.trim(),
-        status: andDispatch ? "dispatched" : "open",
+        status: "open",
       };
       const doAck = ackId && bg.querySelector("[data-tf=ack]")?.checked;
       const saveBtn = bg.querySelector("#tm-save");
@@ -826,12 +826,13 @@
         const todoId = saved?.todo?.id || "";
         if (doAck) await api("/api/super/inbox/ack", { body: { ids: [ackId] } });
         close();
-        toast(andDispatch ? "已创建待办并派给 Swag" : "已添加到「待办」");
         if (opts.onSaved) opts.onSaved({ ackedId: doAck ? ackId : "" });
         if (andDispatch && opts.onDispatch) {
           const idTag = todoId ? `[todo:${todoId}] ` : "";
-          opts.onDispatch(`帮我处理这条待办：\n${idTag}「${payload.title}」${payload.detail ? "\n补充信息：" + payload.detail : ""}${payload.link ? "\n链接：" + payload.link : ""}`);
-        }
+          await opts.onDispatch(`帮我处理这条待办：\n${idTag}「${payload.title}」${payload.detail ? "\n补充信息：" + payload.detail : ""}${payload.link ? "\n链接：" + payload.link : ""}`);
+          if (todoId) await api("/api/super/todos/batch", { body: { ids: [todoId], action: "dispatched" } });
+          toast("已创建待办并派给 Swag");
+        } else toast("已添加到「待办」");
       } catch (err) {
         toast(err.message, "attn");
         if (saveBtn) saveBtn.disabled = false;
@@ -1084,7 +1085,7 @@
     const ta = bg.querySelector("[data-dm-prompt]");
     ta?.focus();
 
-    const doSend = () => {
+    const doSend = async () => {
       const promptTxt = (ta?.value || "").trim();
       const bodyBlocks = list.map((t, i) => {
         const prefix = list.length > 1 ? `${i + 1}. ` : "";
@@ -1094,8 +1095,11 @@
       const msg = promptTxt
         ? `${promptTxt}\n\n关联待办：\n${bodyBlocks}`
         : `帮我处理以下待办：\n${bodyBlocks}`;
-      close();
-      onDispatch(msg, list);
+      const button = bg.querySelector("#dm-send");
+      if (button.disabled) return;
+      button.disabled = true;
+      try { await onDispatch(msg, list); close(); }
+      catch (err) { toast(err.message, "attn"); button.disabled = false; }
     };
 
     bg.addEventListener("click", (ev) => {
@@ -1240,22 +1244,24 @@
         const bodyTxt = (p.text || p.summary || "").trim();
         const headTxt = (p.summary || bodyTxt.split("\n")[0] || "待你确认").slice(0, 64);
         const isOpen = inboxOpen.has("pend:" + p.id);
+        const sensitive = SwagUI.sensitive(p);
+        const detail = (bodyTxt.startsWith(headTxt) ? bodyTxt.slice(headTxt.length) : bodyTxt).trim().replace(/^> ?/gm,"");
         const optsHTML = (p.options || []).length
           ? `<div class="pi-opts">${p.options.map((o, idx) => `<button type="button" class="btn ${idx === 0 ? "primary" : ""} small" style="height:26px;font-size:12px" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
           : "";
         return `<div class="pi-card ${isOpen ? "is-open" : ""}">
-          <div class="pi-avatar pi-av-agent">审</div>
+          <div class="pi-avatar pi-av-agent">${SwagUI.sensitive(p) ? "审" : "选"}</div>
           <div class="pi-body">
             <div class="pi-top">
-              <div class="pi-title" title="${esc(headTxt)}">${esc(headTxt)}<span class="pi-tag">待审批</span></div>
+              <div class="pi-title" title="${esc(headTxt)}">${esc(headTxt)}<span class="pi-tag">${SwagUI.sensitive(p) ? "本人确认" : "待回复"}</span></div>
               <span class="pi-time">${esc(fmtClock(p.at))}</span>
             </div>
-            <div class="pi-snippet">${esc(bodyTxt)}</div>
+            ${detail ? `<div class="pi-snippet${sensitive ? " full" : ""}">${esc(detail)}</div>` : ""}
             ${optsHTML}
             <div class="pi-foot">
               <span class="pi-status"><span class="pi-dot pi-dot-need"></span>需要你确认</span>
               <span class="grow"></span>
-              ${bodyTxt.length > 90 ? `<button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-expand="pend:${esc(p.id)}">${isOpen ? "收起" : "展开全文"}</button>` : ""}
+              ${!sensitive && detail ? `<button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-expand="pend:${esc(p.id)}">${isOpen ? "收起" : "展开全文"}</button>` : ""}
               <a class="btn ghost small" style="height:24px;font-size:11.5px;text-decoration:none" href="#/swag">去主对话</a>
             </div>
           </div>
@@ -1414,7 +1420,7 @@
       }<button type="button" class="pi-chip ${activeWeek === "all" ? "on" : ""}" data-tdw="all">全部周次 (${deliverables.length})</button></div>` : "";
       const srcChips = [
         ["all", "全部"],
-        ["pending", `待审批 (${pending.length})`],
+        ["pending", `待回复 (${pending.length})`],
         ["task", `进行中任务 (${liveTasks.length})`],
         ["feishu", "飞书待办"],
         ["agent", "助手提案"],
@@ -1497,10 +1503,10 @@
 
       const dispatchTodos = (items, clearBatch = false) => {
         openDispatchModal(items, esc, toast, async (msg, sentList) => {
+          if (onDispatch) await onDispatch(msg);
           if (clearBatch) { todoBatchMode = false; todoSelected.clear(); }
           const ids = (sentList || items || []).map((t) => t.id).filter(Boolean);
           if (ids.length) await runBatch(ids, "dispatched", true);
-          if (onDispatch) onDispatch(msg);
         });
       };
 
@@ -1608,11 +1614,14 @@
         }
         const rep = e.target.closest("[data-td-reply-opt]");
         if (rep && onDispatch) {
-          onDispatch(rep.dataset.tdReplyOpt, { entry: rep.dataset.tdReplyRe });
+          const buttons = rep.closest(".pi-opts").querySelectorAll("button");
+          buttons.forEach(b => b.disabled = true);
+          try { await onDispatch(rep.dataset.tdReplyOpt, { entry: rep.dataset.tdReplyRe }, true); }
+          catch (err) { buttons.forEach(b => b.disabled = false); toast(err.message, "attn"); }
           return;
         }
         const ask = e.target.closest("[data-td-ask]");
-        if (ask && onDispatch) { onDispatch(ask.dataset.tdAsk); return; }
+        if (ask && onDispatch) { try { await onDispatch(ask.dataset.tdAsk); } catch (err) { toast(err.message,"attn"); } return; }
         const tog = e.target.closest("[data-td-toggle]");
         if (tog) {
           const id = tog.dataset.tdToggle;
@@ -1942,7 +1951,7 @@
       try {
         const res = await runReq(false);
         close();
-        toast(`记忆导入完成：新增 ${res.added.length}、更新 ${res.updated.length}` + (res.removed.length ? `、移除 ${res.removed.length}` : ""));
+        toast(`记忆导入完成：新增 ${res.added.length}、更新 ${res.updated.length}` + (res.removed.length ? `、移除 ${res.removed.length}` : "") + " · " + SwagUI.syncText(res.sync));
         onImported?.();
       } catch (err) {
         toast(err.message, "attn");

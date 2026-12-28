@@ -29,10 +29,11 @@ import (
 // system is a Trigger in a durable inbox; Swag filters, routes, batches and
 // delivers triggers whenever the target session is free.
 type Super struct {
-	s   *Server
-	db  *sql.DB
-	bin string
-	dir string // ~/.config/swag
+	memSync memorySyncState
+	s       *Server
+	db      *sql.DB
+	bin     string
+	dir     string // ~/.config/swag
 
 	mu            sync.Mutex
 	st            *State
@@ -40,35 +41,36 @@ type Super struct {
 	deletedTimers []string
 	subs          map[chan struct{}]bool
 
-	routerLaunching bool
-	rereadTrig      *Trigger // the pending "re-read ROUTER.md", if any
-	routerLaunchAt  time.Time
-	routerFresh     bool
-	routerAskedAt   time.Time // last delivery to the router not yet followed by a reply or check
-	routerRetries   int       // turns in a row that ended on an API error, each retried
-	routerNudged    bool      // the watchdog interrupted this turn once already
+	routerLaunching         bool
+	routerDelivering        bool
+	routerProgress          routerProgress
+	rereadTrig              *Trigger // the pending "re-read ROUTER.md", if any
+	routerLaunchAt          time.Time
+	routerFresh             bool
+	routerAskedAt           time.Time // last delivery to the router not yet followed by a reply or check
+	routerRetries           int       // turns in a row that ended on an API error, each retried
+	routerNudged            bool      // the watchdog interrupted this turn once already
 	routerUsage             ctxUsage
 	routerInstructionsGuard *instructionsGuardSnapshot
 	instructionsGuardGen    uint64
 	// The model and effort the running router was launched with (unknown after a hub restart).
 	routerRun    *[2]string
 	routerPlugin *pluginRouterState
-	handover    *handover            // set while the router writes its memory before a fresh session
-	dream       *dreamRun            // set while Swag sleeps and a dream session tidies its memory
-	lastTrust   map[string]time.Time // pane → when its trust dialog was last answered
-	lastAnswer  map[string]time.Time // pane → when a dialog there was just answered
-	lastScreen  map[string]screenMark
-	transcripts map[string]*transcript
-	noAgent     map[string]time.Time // worker → since when its pane has had no agent in it
-	missCount   map[string]int       // worker → consecutive ticks absent from liveAgents
-	pinnedCache map[string]*Entry    // older pinned entries resolved from SQLite
-	approvals   *approvalStore       // one-time outbound action approval tokens
-	peers       *PeerManager         // P2P peer hubs (Collie-compatible /api/peer/*)
-	notifyBuf   []notice
-	notifyAt    time.Time
-	lastReap    time.Time
-	seenAt      time.Time // when a page of Swag was last open in front of you
-	seenURL     string    // where that page was, for the link in a notification
+	handover     *handover            // set while the router writes its memory before a fresh session
+	dream        *dreamRun            // set while Swag sleeps and a dream session tidies its memory
+	lastTrust    map[string]time.Time // pane → when its trust dialog was last answered
+	lastAnswer   map[string]time.Time // pane → when a dialog there was just answered
+	lastScreen   map[string]screenMark
+	noAgent      map[string]time.Time // worker → since when its pane has had no agent in it
+	missCount    map[string]int       // worker → consecutive ticks absent from liveAgents
+	pinnedCache  map[string]*Entry    // older pinned entries resolved from SQLite
+	approvals    *approvalStore       // one-time outbound action approval tokens
+	peers        *PeerManager         // P2P peer hubs (Collie-compatible /api/peer/*)
+	notifyBuf    []notice
+	notifyAt     time.Time
+	lastReap     time.Time
+	seenAt       time.Time // when a page of Swag was last open in front of you
+	seenURL      string    // where that page was, for the link in a notification
 }
 
 type screenMark struct {
@@ -91,10 +93,9 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	bin = stableBin(bin, dir)
 	sp := &Super{
 		s: s, dir: dir, bin: bin,
-		subs:        map[chan struct{}]bool{},
-		lastScreen:  map[string]screenMark{},
-		transcripts: map[string]*transcript{},
-		noAgent:     map[string]time.Time{},
+		subs:       map[chan struct{}]bool{},
+		lastScreen: map[string]screenMark{},
+		noAgent:    map[string]time.Time{},
 	}
 	db, err := openDB(filepath.Join(dir, "swag.db")) // ~/.swag/legacy.db belongs to another app
 	if err != nil {
@@ -131,84 +132,21 @@ func (sp *Super) subscribe() (chan struct{}, func()) {
 func (sp *Super) flush() {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	if !sp.dirty {
-		return
+	if err := sp.flushLocked(); err != nil {
+		log.Printf("save state: %v", err)
+	}
+}
+
+func (sp *Super) flushLocked() error {
+	if !sp.dirty || sp.db == nil {
+		return nil
 	}
 	if err := saveState(sp.db, sp.st, sp.deletedTimers); err != nil {
-		log.Printf("save state: %v", err)
-		return
+		return err
 	}
 	sp.st.trim() // history beyond the working set stays in SQLite
 	sp.dirty, sp.deletedTimers = false, nil
-}
-
-func (sp *Super) addEntryLocked(role, thread, text, ref, tone string) *Entry {
-	return sp.addEntryReplyLocked(role, thread, text, ref, tone, nil, nil, false)
-}
-
-func (sp *Super) addEntryReLocked(role, thread, text, ref, tone string, re *Quote) *Entry {
-	return sp.addEntryReplyLocked(role, thread, text, ref, tone, re, nil, false)
-}
-
-func (sp *Super) addEntryReplyLocked(role, thread, text, ref, tone string, re *Quote, opts []string, check bool) *Entry {
-	var beforePend map[string]bool
-	if role == "user" && (thread == "" || thread == mainThread) {
-		beforePend = sp.pendingIDsLocked()
-	}
-	e := &Entry{ID: sp.st.nextID("e"), Role: role, Thread: thread, Text: text, At: time.Now(), Ref: ref, Tone: tone, Re: re, Options: opts, Check: check}
-	sp.st.Entries = append(sp.st.Entries, e)
-	if role == "swag" || tone == "blocked" || tone == "error" {
-		before := len(sp.notifyBuf)
-		sp.queueNotifyLocked(role, text, tone, re, check, opts...)
-		if len(sp.notifyBuf) > before {
-			sp.notifyBuf[len(sp.notifyBuf)-1].entryID, sp.notifyBuf[len(sp.notifyBuf)-1].ref = e.ID, ref
-		}
-	} else if beforePend != nil {
-		sp.syncResolvedLarkLocked(beforePend, text, re)
-	}
-	sp.changed()
-	return e
-}
-
-const maxReplyOptions = 6
-
-func cleanOptions(raw []string) []string {
-	var out []string
-	for _, s := range raw {
-		s = clip(oneLine(s), 80)
-		if s == "" || slices.Contains(out, s) {
-			continue
-		}
-		out = append(out, s)
-		if len(out) >= maxReplyOptions {
-			break
-		}
-	}
-	return out
-}
-
-// Reply posts Swag's message to a conversation thread, with optional quote,
-// quick-reply buttons or --check review flag, and returns any soft warning for the CLI.
-func (sp *Super) Reply(thread, text, reID string, options []string, check ...bool) (*Entry, string) {
-	text = strings.TrimSpace(text)
-	if thread == "" {
-		thread = mainThread
-	}
-	opts := cleanOptions(options)
-	chk := len(check) > 0 && check[0]
-	sp.mu.Lock()
-	limit := sp.st.Settings.ReplyChars
-	re := sp.quoteLocked(reID)
-	e := sp.addEntryReplyLocked("swag", thread, text, "", "", re, opts, chk)
-	sp.mu.Unlock()
-	var warn string
-	if strings.TrimSpace(reID) != "" && re == nil {
-		warn = "--re " + reID + " is not an event or message I know; the reply went out without it"
-	}
-	if n := replyLen(text); limit > 0 && n > limit {
-		warn = fmt.Sprintf("reply is %d characters; chat replies are usually ≤%d. Fine if the human asked for detail or the result needs a list; otherwise keep the next one shorter", n, limit)
-	}
-	return e, warn
+	return nil
 }
 
 func (sp *Super) threadLocked(id string) *Thread {
@@ -308,11 +246,12 @@ func (sp *Super) Run(ctx context.Context) {
 }
 
 type liveAgent struct {
-	Pane    string
-	Status  string
-	Ready   bool
-	Kind    string
-	Session string
+	Pane      string
+	Workspace string
+	Status    string
+	Ready     bool
+	Kind      string
+	Session   string
 }
 
 var uuidRe = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -341,7 +280,7 @@ func (sp *Super) liveAgents(ctx context.Context) (map[string]liveAgent, bool) {
 	m := map[string]liveAgent{}
 	for _, a := range list {
 		if a.Name != nil {
-			la := liveAgent{Pane: a.PaneID, Status: a.AgentStatus, Ready: a.Ready, Kind: deref(a.Agent)}
+			la := liveAgent{Pane: a.PaneID, Workspace: a.WorkspaceID, Status: a.AgentStatus, Ready: a.Ready, Kind: deref(a.Agent)}
 			if a.Session != nil {
 				la.Session = sessionID(a.Session.Kind, a.Session.Value)
 			}
@@ -354,6 +293,7 @@ func (sp *Super) liveAgents(ctx context.Context) (map[string]liveAgent, bool) {
 func (sp *Super) tick(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
+	sp.checkWorkerReceipts(ctx)
 	live, ok := sp.liveAgents(ctx)
 	if !ok {
 		return // herdr unavailable; keep everything queued
@@ -389,8 +329,11 @@ func (sp *Super) tick(parent context.Context) {
 			continue
 		}
 		a, alive := live[w.Name]
+		if sp.deliveryPendingLocked(w) || !sp.reconcileWorkerStartLocked(w, a, alive, now) {
+			continue
+		}
 		if !alive {
-			if w.Status != "starting" && w.Status != "failed" && sp.machineOnline(w.Machine) && sp.workerConfirmedGoneLocked(w) {
+			if w.Status != "failed" && sp.machineOnline(w.Machine) && sp.workerConfirmedGoneLocked(w) {
 				if w.Status == "blocked" {
 					sp.syncLarkResolve([]string{"blocked:" + w.Name}, "会话已结束")
 				}
@@ -459,7 +402,9 @@ func (sp *Super) tick(parent context.Context) {
 		if t.Status != "queued" {
 			continue
 		}
-		if len(t.Targets) == 0 {
+		if routerOnlyReference(t) {
+			t.Targets = []string{routerName}
+		} else if len(t.Targets) == 0 {
 			if t.Source != "worker" && t.Source != "chat" {
 				if th := sp.st.Threads[t.Thread]; th != nil {
 					for _, sub := range th.Subscribers {
@@ -479,6 +424,7 @@ func (sp *Super) tick(parent context.Context) {
 	}
 	routerAlive := false
 	_, routerAlive = live[routerName]
+	sp.observeRouterLocked(live[routerName])
 	sp.mu.Unlock()
 
 	// Worker completion summaries need file/screen IO: do it outside the lock.
@@ -499,6 +445,9 @@ func (sp *Super) tick(parent context.Context) {
 			continue // events wait for the fresh session
 		}
 		a, alive := live[target]
+		if target != routerName && (sp.workerAwaitingLaunch(target, a) || (isPluginKind(a.Kind) && a.Status == "working")) {
+			continue
+		}
 		if !alive {
 			if target == routerName {
 				sp.ensureRouter(ctx)
@@ -516,7 +465,7 @@ func (sp *Super) tick(parent context.Context) {
 		// questions arrive now rather than after the current step. Swag's
 		// other events (reports, timers) batch up while it works; the human's
 		// own messages don't wait.
-		if a.Status == "blocked" || (!a.Ready && a.Status == "unknown") {
+		if a.Kind == "" || a.Status == "blocked" || a.Status == "starting" || (!a.Ready && a.Status == "unknown") {
 			continue
 		}
 		if list = sp.filterWorkingRouterBatch(ctx, target, a, list); len(list) == 0 {
@@ -556,7 +505,9 @@ func (sp *Super) rerouteToRouter(target string, list []*Trigger) {
 		return // still launching
 	}
 	for _, t := range list {
-		t.Targets = replace(t.Targets, target, routerName)
+		if t.Status == "queued" {
+			t.Targets = replace(t.Targets, target, routerName)
+		}
 	}
 	sp.changed()
 }
@@ -577,25 +528,43 @@ func replace(list []string, from, to string) []string {
 // deliver submits all pending triggers for one session as a single prompt.
 func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
 	sortDeliveryTriggers(list)
-	if len(list) > 20 {
-		list = list[:20]
+	if target != routerName {
+		sp.deliverWorker(ctx, target, list)
+		return
 	}
 	sp.mu.Lock()
+	list = sp.deliveryBatchLocked(target, list)
+	if len(list) == 0 {
+		sp.mu.Unlock()
+		return
+	}
+	if target == routerName {
+		sp.routerDelivering = true
+		defer func() {
+			sp.mu.Lock()
+			sp.routerDelivering = false
+			sp.mu.Unlock()
+		}()
+	}
 	fresh := target == routerName && sp.routerFresh
 	words := sp.st.Settings.ReplyChars
 	startNewTurn := target == routerName && sp.routerAskedAt.IsZero()
 	guardGen := sp.instructionsGuardGen
+	delivery := sp.deliveryCopyLocked(target, list)
 	sp.mu.Unlock()
 
 	var preGuard *instructionsGuardSnapshot
-	if target == routerName && startNewTurn {
+	if target == routerName && startNewTurn && isPureExternalUntrustedBatch(list) {
 		preGuard = sp.captureInstructionsGuardSnapshot(list, time.Now())
+		if preGuard == nil {
+			return
+		}
 	}
 	sessionStart := ""
 	if fresh {
 		sessionStart = sp.sessionStart()
 	}
-	err := sp.promptWithResilientRetry(ctx, target, formatDeliveryPrompt(target, sessionStart, list, words))
+	err := sp.promptWithResilientRetry(ctx, target, formatDeliveryPrompt(target, sessionStart, delivery, words))
 	var he *HerdrError
 	if err != nil && errors.As(err, &he) && (he.Code == "agent_blocked" || he.Code == "agent_not_ready") {
 		return
@@ -615,13 +584,20 @@ func (sp *Super) deliver(ctx context.Context, target string, list []*Trigger) {
 		}
 		sp.updateInstructionsGuardLocked(list, startNewTurn, preGuard, guardGen)
 	}
+	deliveredAt := time.Now()
 	for _, t := range list {
 		t.Targets = remove(t.Targets, target)
 		if len(t.Targets) == 0 {
-			t.Status = "delivered"
+			t.Status, t.DeliveredAt = "delivered", deliveredAt
 		}
 	}
+	if target == routerName {
+		sp.routerDeliveredLocked(deliveredAt)
+	}
 	sp.changed()
+	if err := sp.flushLocked(); err != nil {
+		log.Printf("save delivery: %v", err)
+	}
 }
 
 func remove(list []string, v string) []string {
@@ -793,9 +769,9 @@ func (sp *Super) lastAssistant(ctx context.Context, w *Worker) string {
 		var info struct {
 			Agent agentDetail `json:"agent"`
 		}
-		if sp.s.herdr.Call(ctx, "agent.get", map[string]any{"target": w.Name}, &info) == nil {
-			if tr := sp.s.transcriptFor(w.Name, w.PaneID, info.Agent, sp.transcripts); tr != nil {
-				tr.update()
+		if sp.s.herdr.Call(ctx, "agent.get", map[string]any{"target": w.PaneID}, &info) == nil {
+			if tr := sp.s.transcriptFor(w.Name, w.PaneID, info.Agent, map[string]*transcript{}); tr != nil {
+				tr.openTail()
 				msgs := tr.view()
 				for i := len(msgs) - 1; i >= 0; i-- {
 					if msgs[i].Kind == "assistant" {
@@ -814,89 +790,6 @@ func (sp *Super) lastAssistant(ctx context.Context, w *Worker) string {
 // ---------------------------------------------------------------- router
 
 func (sp *Super) routerDir() string { return filepath.Join(sp.dir, "router") }
-
-func (sp *Super) ensureRouter(ctx context.Context) {
-	if sp.s == nil || sp.s.herdr == nil {
-		return
-	}
-	sp.mu.Lock()
-	if sp.routerLaunching || time.Since(sp.routerLaunchAt) < 45*time.Second {
-		sp.mu.Unlock()
-		return
-	}
-	sp.routerLaunching, sp.routerLaunchAt = true, time.Now()
-	kind := sp.st.Settings.RouterKind
-	args := sp.routerArgsLocked()
-	routerMachineWant := strings.TrimSpace(sp.st.Settings.RouterMachine)
-	routerProfile := strings.TrimSpace(sp.st.Settings.RouterAuthProfile)
-	sp.setRouterRun([2]string{sp.st.Settings.RouterModel, sp.st.Settings.RouterEffort})
-	sp.mu.Unlock()
-
-	go func() {
-		defer func() { sp.mu.Lock(); sp.routerLaunching = false; sp.mu.Unlock() }()
-		sp.closeStaleRouterWorkspaces(context.Background())
-		if err := sp.writeRouterFiles(); err != nil {
-			log.Printf("router files: %v", err)
-		}
-		sp.routerReadsFresh()
-		lctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		resolvedKind, targetMachine, workDir, err := sp.resolveRoleLaunchTarget(lctx, kind, routerMachineWant, true)
-		var paneID string
-		if err == nil {
-			paneID, _, err = sp.s.startAgentWithProfile(lctx, targetMachine, resolvedKind, routerName, workDir, routerLabel, args, routerProfile)
-		}
-		sp.mu.Lock()
-		defer sp.mu.Unlock()
-		var he *HerdrError
-		if err != nil && !(errors.As(err, &he) && he.Code == "agent_not_ready") {
-			msg := "Swag 启动失败：" + err.Error()
-			if strings.Contains(err.Error(), "没装") {
-				msg += "。装上它，或在 自动化 → 设置 → Swag 自己 里换一个 agent"
-			}
-			if shouldEmitRouterLaunchError(msg, time.Now()) {
-				sp.addEntryLocked("event", mainThread, msg, routerName, "error")
-			} else {
-				log.Printf("router launch deferred: %s", msg)
-			}
-			return
-		}
-		clearRouterLaunchError()
-		sp.setPluginRouterPaneLocked(paneID, resolvedKind)
-		sp.routerFresh = true
-		where := ""
-		if targetMachine != "" {
-			where = " @ " + routerMachineWant
-		}
-		sp.addEntryLocked("event", mainThread, "Swag 已唤醒（"+kind+where+"）", routerName, "info")
-	}()
-}
-
-func (sp *Super) RestartRouter(ctx context.Context) error {
-	if live, ok := sp.liveAgents(ctx); ok {
-		if a, ok := live[routerName]; ok {
-			sp.s.stopPaneGracefully(ctx, a.Kind, a.Pane)
-			var p Pane
-			if err := sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": a.Pane}, &struct {
-				Pane *Pane `json:"pane"`
-			}{&p}); err == nil && p.WorkspaceID != "" {
-				sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": p.WorkspaceID}, nil)
-			}
-		}
-	}
-	sp.clearPluginRouterPane()
-	sp.s.herdr.ForgetName(routerName)
-	resetRouterWorkingState()
-	sp.mu.Lock()
-	sp.routerLaunchAt = time.Time{}
-	sp.routerAskedAt = time.Time{}
-	sp.routerNudged = false
-	sp.routerRetries = 0
-	sp.mu.Unlock()
-	sp.verifyInstructionsGuard(true)
-	sp.ensureRouter(ctx)
-	return nil
-}
 
 // followLocked is the soonest one-off timer Swag set itself ("in 30m",
 // "at …"): a follow-up. Routines like a weekday check are not one.
@@ -1113,7 +1006,9 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("%s has no %s installed (it has: %s); pick another computer or kind", m.Name, kind, strings.Join(append(have, "none")[:max(len(have), 1)], ", "))
 	}
-	if fbKind, fbModel := quotaFallbackPlugin(sp.s.home, resolvedKind, have); fbKind != "" { kind, resolvedKind, model, effort = fbKind, fbKind, fbModel, "" }
+	if fbKind, fbModel := quotaFallbackPlugin(sp.s.home, resolvedKind, have); fbKind != "" {
+		kind, resolvedKind, model, effort = fbKind, fbKind, fbModel, ""
+	}
 	if err := sp.checkEngineConcurrencyLocked(resolvedKind); err != nil {
 		sp.mu.Unlock()
 		return nil, nil, err
@@ -1155,6 +1050,10 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 	if nativeFallbackTriggered {
 		sp.addEntryLocked("event", thread, "模型池暂无可用上游，"+name+" 已自动切换原生订阅直连兜底", name, "info")
 	}
+	if old := sp.st.Workers[name]; old != nil {
+		sp.retireWorkerTargetsLocked(old)
+	}
+	w.launching = true
 	sp.st.Workers[name] = w
 	if subscribe {
 		th := sp.threadLocked(thread)
@@ -1171,10 +1070,8 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		verb = "续上"
 	}
 	sp.addEntryLocked("event", thread, fmt.Sprintf("%s %s（%s%s）：%s", verb, name, kind, where, clip(firstLine(task), 120)), name, "spawn")
-	sp.mu.Unlock()
 
 	// The default model applies to the default kind of worker.
-	sp.mu.Lock()
 	if sameAgentKind(kind, sp.st.Settings.WorkerKind) {
 		if model == "" {
 			model = sp.st.Settings.WorkerModel
@@ -1187,6 +1084,14 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 	ask := sp.st.Settings.AskPermissions
 	if roleAsk != nil {
 		ask = *roleAsk
+	}
+	bin := sp.workerBin(w.Machine)
+	sp.ensureWorkerBriefLocked(w, bin)
+	if err := sp.flushLocked(); err != nil {
+		w.launching = false
+		sp.failWorkerLaunchLocked(w, err)
+		sp.mu.Unlock()
+		return nil, nil, fmt.Errorf("save worker assignment: %w", err)
 	}
 	sp.mu.Unlock()
 	wargs := withBypass(modelArgs(kind, model, effort), kind, ask)
@@ -1204,14 +1109,8 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		}
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), workerLaunchTimeout)
 		defer cancel()
-		bin := sp.bin
-		if !m.Local && m.Bin != "" {
-			bin = m.Bin
-		} else if !m.Local {
-			bin = "swag"
-		}
 		// codex's resume is a subcommand: it goes first, the flags after it.
 		args := append(resumeArgs(kind, resume), wargs...)
 		if kinds[kind] == "claude" {
@@ -1223,12 +1122,20 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 			sp.s.herdr.RememberRun(pane, model, effort)
 		}
 		sp.mu.Lock()
+		w.launching = false
+		if w.Ended || w.hibernating || sp.st.Workers[name] != w {
+			sp.mu.Unlock()
+			if ws != "" {
+				_ = sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": ws}, nil)
+			}
+			tell(fmt.Errorf("worker %s stopped during launch", name))
+			return
+		}
 		w.PaneID, w.WorkspaceID = pane, ws
 		var he *HerdrError
 		blocked := err != nil && errors.As(err, &he) && he.Code == "agent_not_ready"
 		if err != nil && !blocked {
-			w.Status, w.Ended, w.Note = "failed", true, err.Error()
-			sp.addEntryLocked("event", thread, name+" 启动失败："+err.Error(), name, "error")
+			sp.failWorkerLaunchLocked(w, err)
 			sp.mu.Unlock()
 			if !tell(err) {
 				sp.Ingest("worker", thread, name, fmt.Sprintf("worker %s failed to start: %v", name, err), "", "", name)
@@ -1237,14 +1144,11 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		}
 		w.Status = "idle"
 		if blocked {
-			w.Status = "blocked"
+			w.Status = "starting"
 		}
 		sp.changed()
 		sp.mu.Unlock()
 		tell(nil)
-		// The task brief is delivered like any other trigger, so it waits
-		// politely if the worker is stuck on a startup dialog.
-		sp.Ingest("system", thread, routerName, workerBrief(bin, w), "", name, name)
 	}()
 	return w, started, nil
 }
@@ -1280,7 +1184,7 @@ func workerBrief(bin string, w *Worker) string {
 Notes:
 - Use local CLI %s report "…" to send your progress/result back to the owner's local Swag UI when done.
 - When blocked on a human decision or missing access, report "BLOCKED: <what you need> · tried: <what you tried> · I'd pick: <your choice>".
-- Follow-ups from the owner arrive prefixed with [swag].`, w.Name, w.Thread, strings.TrimSpace(w.Task), bin)
+- Follow-ups from the owner include a Swag delivery ID followed by [swag].`, w.Name, w.Thread, strings.TrimSpace(w.Task), bin)
 }
 
 func (sp *Super) workerByPane(pane string) string {
@@ -1303,7 +1207,7 @@ func (sp *Super) watchdog(ctx context.Context, live map[string]liveAgent, router
 	stall := time.Duration(sp.st.Settings.StallMinutes) * time.Minute
 	var watch []*Worker
 	for _, w := range sp.st.Workers {
-		if !w.Ended && w.Status == "working" {
+		if !w.Ended && w.Status == "working" && !sp.deliveryPendingLocked(w) {
 			watch = append(watch, w)
 		}
 	}
@@ -1415,24 +1319,20 @@ func progressHash(screen string) string {
 // ---------------------------------------------------------------- outbox
 
 func (sp *Super) queueNotifyLocked(role, text, tone string, re *Quote, check bool, opts ...string) {
-	if sp.st.Settings.NotifyWebhook == "" && !sp.st.Settings.NotifyLark {
-		return
-	}
-	if sp.st.Settings.NotifyLevel == "quiet" && role == "swag" && len(opts) == 0 && !check && !larkDirectReplyActive(time.Now()) {
-		return
-	}
-	sp.notifyBuf = append(sp.notifyBuf, notice{tone: tone, text: text, re: re, options: opts, check: check})
+	sp.queueEntryNotifyLocked(&Entry{Role: role, Text: text, Tone: tone, Re: re, Check: check, Options: opts})
 }
 
 // A notice is one thing to tell you: what Swag said (and what about), or
 // what needs you.
 type notice struct {
-	tone, text   string
-	entryID, ref string
-	re           *Quote
-	options    []string
-	optionURLs []string
-	check      bool
+	tone, text             string
+	entryID, ref           string
+	re                     *Quote
+	options                []string
+	optionURLs             []string
+	check, approval        bool
+	larkMachine, larkOwner string
+	directUntil            time.Time
 }
 
 func (n notice) needsYou() bool {
@@ -1453,22 +1353,23 @@ func (sp *Super) quoteLocked(id string) *Quote {
 		return nil
 	}
 	entry := func(eid string) *Quote {
-		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
-			if e := sp.st.Entries[i]; e.ID == eid && e.Role == "user" {
-				return &Quote{Entry: e.ID, Who: "你", Text: humanText(e.Text)}
-			}
+		if !strings.HasPrefix(eid, "e") {
+			return nil
+		}
+		if e := sp.entryForPinLocked(eid); e != nil && e.Role == "user" {
+			return &Quote{Entry: e.ID, Who: "你", Text: humanText(e.Text)}
 		}
 		return nil
 	}
 	if q := entry(id); q != nil {
 		return q
 	}
-	t := sp.st.trigger(id)
+	t := sp.lookupTriggerLocked(id)
 	if t == nil {
 		return nil
 	}
 	switch t.Source {
-	case "chat":
+	case "chat", "external:flag", "external:context":
 		if q := entry(t.Ref); q != nil {
 			return q
 		}
@@ -1514,11 +1415,13 @@ const pendingMaxAge = 7 * 24 * time.Hour
 // PendingItem is one Swag message in chat:main (--opt or --check) that still
 // awaits the human's answer, acknowledgement or dismissal.
 type PendingItem struct {
-	ID      string    `json:"id"`
-	At      time.Time `json:"at"`
-	Summary string    `json:"summary"`
-	Options []string  `json:"options,omitempty"`
-	Check   bool      `json:"check,omitempty"`
+	Approval   bool      `json:"approval,omitempty"`
+	NoDelegate bool      `json:"no_delegate,omitempty"`
+	ID         string    `json:"id"`
+	At         time.Time `json:"at"`
+	Summary    string    `json:"summary"`
+	Options    []string  `json:"options,omitempty"`
+	Check      bool      `json:"check,omitempty"`
 }
 
 // PinnedItem is one message in chat:main manually pinned by the human. Unlike
@@ -1626,74 +1529,33 @@ func (sp *Super) pinnedLocked() []PinnedItem {
 }
 
 // Dismiss marks one pending message as acknowledged/ignored by the human and persists it.
-func (sp *Super) Dismiss(id string) {
+func (sp *Super) Dismiss(id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return
+		return nil
 	}
 	sp.mu.Lock()
 	if sp.st.Dismissed == nil {
 		sp.st.Dismissed = map[string]bool{}
+	}
+	if err := sp.revokeApprovalLocked(id); err != nil {
+		sp.mu.Unlock()
+		return err
 	}
 	changed := !sp.st.Dismissed[id]
 	if changed {
 		sp.st.Dismissed[id] = true
 		sp.changed()
 	}
-	hasDB := sp.db != nil
+	err := sp.flushLocked()
 	sp.mu.Unlock()
-	if changed && hasDB {
-		sp.flush()
+	if err != nil {
+		return err
 	}
 	if changed {
 		sp.syncLarkResolve([]string{id}, "已在 Swag 标记已看/忽略")
 	}
-}
-
-// pendingLocked computes unanswered --opt and --check Swag messages in chat:main.
-// An item resolves ONLY on explicit action:
-//  1. the human tapped「已看」or × (/api/super/dismiss),
-//  2. the human tapped one of its options, submitted its custom reply, or quoted it (re.entry == e.id).
-// Plain unquoted user messages in the main composer never auto-resolve an open option/check card.
-func (sp *Super) pendingLocked(now time.Time) []PendingItem {
-	es := sp.st.Entries
-	var out []PendingItem
-	for i, e := range es {
-		if e.Role != "swag" || (e.Thread != "" && e.Thread != mainThread) || (len(e.Options) == 0 && !e.Check) || e.ID == "" {
-			continue
-		}
-		if sp.st.Dismissed[e.ID] {
-			continue
-		}
-		if !now.IsZero() && !e.At.IsZero() && now.Sub(e.At) > pendingMaxAge {
-			continue
-		}
-		opts := cleanOptions(e.Options)
-		if len(opts) == 0 && !e.Check {
-			continue
-		}
-		resolved := false
-		for j := i + 1; j < len(es); j++ {
-			next := es[j]
-			if next.Thread != "" && next.Thread != mainThread {
-				continue
-			}
-			if next.Role == "user" && next.Re != nil && next.Re.Entry == e.ID {
-				resolved = true
-				break
-			}
-		}
-		if !resolved {
-			out = append(out, PendingItem{
-				ID:      e.ID,
-				At:      e.At,
-				Summary: pendingSummary(e.Text, opts),
-				Options: opts,
-				Check:   e.Check,
-			})
-		}
-	}
-	return out
+	return nil
 }
 
 var (
@@ -1736,8 +1598,6 @@ func humanText(t string) string {
 	}
 	return strings.TrimSpace(t)
 }
-
-
 
 // trustOwnDir answers the "do you trust this folder?" dialog for the router's
 // own working directory. Swag created that directory and wrote every file in

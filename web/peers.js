@@ -18,19 +18,28 @@
     ack: "已读",
   };
   const SCOPE_PRESETS = [
-    {
-      label: "仅同步产线进展",
-      text: "仅允许自动同步产线相关进展、批次状态与公开排障结论；涉及个人私事、未公开决策、内部敏感指标或凭证密钥一律暂停直发并弹审批卡",
-    },
-    {
-      label: "仅同步接口与排期",
-      text: "仅允许自动同步公开接口定义、协作排期与进展对齐；超出范围的话题一律弹审批卡",
-    },
-    {
-      label: "常规非敏感协作",
-      text: "允许自动回复常规非敏感工作协作与问候；涉及私密信息、账号权限、财务人事或未公开数据一律弹审批卡",
-    },
+    { label: "产线通知", text: "pipeline = 收到产线通知。" },
+    { label: "排期确认", text: "schedule = 已收到排期，稍后确认。" },
+    { label: "问候", text: "hello = 你好！" },
   ];
+
+  function scopeError(scope) {
+    if (!scope.trim()) return "请至少填写一条固定回复。";
+    if (Array.from(scope).length > 400) return "固定回复规则合计不能超过 400 字。";
+    const topics = new Set();
+    for (const [idx, line] of scope.split("\n").entries()) {
+      if (!line.trim()) continue;
+      const match = line.trim().match(/^([a-z0-9][a-z0-9_-]{0,63})\s*=(.+)$/);
+      if (!match || !match[2].trim()) return `第 ${idx + 1} 行请填写「话题 ID = 固定回复原文」。话题 ID 限 1–64 位小写字母、数字、下划线和短横线，首位为字母或数字。`;
+      if (topics.has(match[1])) return `第 ${idx + 1} 行的话题 ID 重复，每个话题只能设置一条回复。`;
+      topics.add(match[1]);
+    }
+    return "";
+  }
+
+  function fixedRepliesActive(p) {
+    return p?.auto_approve_send && p.status === "active" && p.mode !== "notify" && !scopeError(p.sync_scope || "");
+  }
 
   let state = null;
   let inviteCard = null;
@@ -264,7 +273,7 @@
     if (!sub || !badge || !state) return;
     const sum = state.summary || {};
     const pendingIn = sum.pending_incoming || 0;
-    const unreadPeers = (state.peers || []).filter((p) => !p.auto_approve_send && isPeerUnread(p)).length;
+    const unreadPeers = (state.peers || []).filter((p) => !fixedRepliesActive(p) && isPeerUnread(p)).length;
     if (pendingIn > 0) {
       badge.textContent = String(pendingIn);
       badge.hidden = false;
@@ -317,7 +326,7 @@
 
   function renderChatMessagesHTML(msgs) {
     if (!msgs || msgs.length === 0) {
-      return `<div class="peer-empty">暂无往来消息。你可以在下方直接发消息，或点右上角「让 Swag 拟回复」由你的 Agent 结合上下文起草。</div>`;
+      return `<div class="peer-empty">暂无往来消息。你可以在下方直接发消息，或点右上角「Swag 拟稿」由你的 Agent 结合上下文起草。</div>`;
     }
     let out = "";
     if (chatHasMore) {
@@ -336,12 +345,15 @@
       const deliveryTxt = m.direction === "out"
         ? (m.status === "queued" ? " · 暂存待拉取" : (m.status === "expired" ? " · 已过期" : " · 已送达"))
         : "";
+      const topic = m.direction === "in" && m.topic_id
+        ? ` · <button type="button" class="peer-link-btn" data-act="copy-topic" data-topic="${esc(m.topic_id)}" title="复制话题 ID：${esc(m.topic_id)}">话题 ${esc(m.topic_id.length > 18 ? m.topic_id.slice(0, 15) + "…" : m.topic_id)}</button>`
+        : "";
       out += `<div class="peer-msg ${m.direction === "out" ? "out" : "in"}">`
         + `<div class="peer-msg-bubble">`
         + (showSubj ? `<div class="peer-msg-subj">${esc(m.subject)}</div>` : "")
         + `<div class="peer-msg-body${isLong && !isExp ? " folded" : ""}">${renderPeerMarkdown(m.body)}</div>`
         + (isLong ? `<button type="button" class="peer-fold-btn" data-act="toggle-fold" data-msg="${esc(m.msg_id)}">${isExp ? "收起" : "展开全文"}</button>` : "")
-        + `<div class="peer-msg-meta">${esc(KIND_LABEL[m.kind] || m.kind)} · ${fmtTimeOnly(m.created_at)}${deliveryTxt}</div>`
+        + `<div class="peer-msg-meta">${esc(KIND_LABEL[m.kind] || m.kind)} · ${fmtTimeOnly(m.created_at)}${deliveryTxt}${topic}</div>`
         + `</div></div>`;
     }
     return out;
@@ -475,7 +487,7 @@
     const listHTML = `
       <section class="peer-sec">
         <div class="peer-sec-head">
-          <span class="peer-sub">默认严守隐私边界：未经你点击确认，Swag 绝不会私自向好友外发任何内容</span>
+          <span class="peer-sub">Swag 的草稿默认逐条确认。只有你保存的固定回复可以按话题自动发送。</span>
           <button type="button" class="btn sm" data-act="goto-tab" data-tab="add">+ 添加好友</button>
         </div>
         ${others.length === 0 ? `<div class="peer-empty">还没有已配对的好友。点上方「我的名片」分享二维码给同事，或切到「添加好友」粘贴同事的 Collie 名片链接。</div>` : others.map((p) => {
@@ -501,10 +513,8 @@
                       `}
                       ${statusBadgeHTML(p)}
                       <span class="peer-pill mode">${esc(MODE_LABEL[p.mode] || p.mode)}</span>
-                      ${p.auto_approve_send
-                        ? (p.sync_scope
-                          ? `<span class="peer-pill auto" title="${esc(p.sync_scope)}">白名单自动放行</span>`
-                          : `<span class="peer-pill warn">免确认直发</span>`)
+                      ${fixedRepliesActive(p)
+                        ? `<span class="peer-pill auto" title="${esc(p.sync_scope)}">固定回复</span>`
                         : `<span class="peer-pill shield">逐条确认</span>`}
                       ${unread ? `<span class="peer-pill unread-pill">新消息</span>` : ""}
                     </div>
@@ -513,7 +523,7 @@
                 </div>
                 <div class="peer-actions">
                   ${p.status === "active" ? `<button type="button" class="btn primary sm" data-act="open-chat" data-id="${esc(p.id)}">对话</button>` : ""}
-                  ${p.status === "active" ? `<button type="button" class="btn sm" data-act="swag-compose" data-id="${esc(p.id)}" title="切回主对话让 Swag 结合上下文起草回信">让 Swag 协作</button>` : ""}
+                  ${p.status === "active" ? `<button type="button" class="btn sm" data-act="swag-compose" data-id="${esc(p.id)}" title="切回主对话让 Swag 结合上下文起草回信">委托协作</button>` : ""}
                   ${p.status === "active" ? `<button type="button" class="btn sm" data-act="ping" data-id="${esc(p.id)}">测速</button>` : ""}
                   <button type="button" class="btn sm" data-act="toggle-settings" data-id="${esc(p.id)}">${isExp ? "收起" : "权限"}</button>
                 </div>
@@ -535,19 +545,22 @@
                   </div>
                   <div class="peer-scope-box">
                     <div class="peer-scope-head">
-                      <span>A2A 白名单自动放行（仅限网页端由你修改）</span>
+                      <span>固定回复白名单</span>
                       <label class="peer-switch">
                         <input type="checkbox" data-scope-auto="${esc(p.id)}" ${p.auto_approve_send ? "checked" : ""}>
-                        <span>${p.auto_approve_send ? "白名单内免确认直发" : "全部逐条人工确认"}</span>
+                        <span>允许自动回复</span>
                       </label>
                     </div>
+                    <div class="peer-sub">每行填写「话题 ID = 固定回复原文」。在对话中点击来信下方的话题即可复制 ID。</div>
+                    ${p.sync_scope && !p.auto_approve_send ? `<div class="peer-sub">当前逐条确认。旧版白名单保留原文，请按新格式检查后勾选并保存。</div>` : ""}
+                    ${p.mode === "notify" ? `<div class="peer-sub">「仅留便签」模式不会触发自动回复。</div>` : ""}
                     <div class="peer-scope-presets">
                       ${SCOPE_PRESETS.map((pr, idx) => `<button type="button" class="peer-chip-btn" data-act="apply-scope-preset" data-id="${esc(p.id)}" data-preset="${idx}">+ ${esc(pr.label)}</button>`).join("")}
                     </div>
-                    <textarea class="peer-scope-input" rows="2" maxlength="400" data-scope-input="${esc(p.id)}" placeholder="填写允许自动同步的话题范围（例如：仅同步产线相关进展；超出范围或涉及隐私一律弹审批卡）">${esc(p.sync_scope || "")}</textarea>
+                    <textarea class="peer-scope-input" rows="2" maxlength="400" data-scope-input="${esc(p.id)}" aria-label="固定回复规则" placeholder="hello = 你好！">${esc(p.sync_scope || "")}</textarea>
                     <div class="peer-scope-foot">
-                      <span class="peer-sub">命中白名单且无敏感信息 → 自动回复并留回执；超出范围或拿不准 → 自动退回审批卡</span>
-                      <button type="button" class="btn primary sm" data-act="save-scope" data-id="${esc(p.id)}">保存白名单与开关</button>
+                      <span class="peer-sub">仅当来信话题和回复原文都完全匹配时免确认。其他草稿会发到主对话，请你确认。</span>
+                      <button type="button" class="btn primary sm" data-act="save-scope" data-id="${esc(p.id)}">保存规则</button>
                     </div>
                   </div>
                   <div class="peer-drawer-foot">
@@ -662,8 +675,8 @@
       <div class="peers-shell">
         <header class="peers-head">
           <div>
-            <h2>好友协作 · Pals</h2>
-            <div class="peer-sub">零中继 P2P 直连，原生兼容 Collie v0.5+ / Swag</div>
+            <h2>好友协作</h2>
+            <div class="peer-sub">设备间直连 · 分别管理每位好友的权限</div>
           </div>
           <div class="peers-head-right">
             <label class="peer-switch" title="全局接收总开关">
@@ -677,7 +690,7 @@
           <button type="button" class="peers-tab${activeTab === "friends" ? " active" : ""}" data-act="goto-tab" data-tab="friends">
             好友列表 ${totalCount > 0 ? `<span class="peer-tab-cnt">${totalCount}</span>` : ""}${pendingCount > 0 ? `<span class="peer-tab-cnt attn">${pendingCount} 待批</span>` : ""}
           </button>
-          <button type="button" class="peers-tab${activeTab === "card" ? " active" : ""}" data-act="goto-tab" data-tab="card">我的名片 QR</button>
+          <button type="button" class="peers-tab${activeTab === "card" ? " active" : ""}" data-act="goto-tab" data-tab="card">我的名片</button>
           <button type="button" class="peers-tab${activeTab === "add" ? " active" : ""}" data-act="goto-tab" data-tab="add">添加好友</button>
         </div>
         <div class="peers-body">
@@ -694,16 +707,16 @@
       <div class="peers-shell peer-chat-shell">
         <header class="peers-head">
           <div class="peer-chat-head-left">
-            <button type="button" class="btn sm" data-act="back-list">← 列表</button>
+            <button type="button" class="btn sm" data-act="back-list" aria-label="返回好友列表"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>列表</span></button>
             ${avatarHTML(p, "sm")}
             <div>
               <h2>${esc(p?.name || activeChatPeerId)}</h2>
-              <div class="peer-sub">${esc(MODE_LABEL[p?.mode] || "只读咨询")} · ${p?.auto_approve_send ? (p?.sync_scope ? "白名单自动放行" : "免确认直发") : "AI 回信需你确认"}</div>
+              <div class="peer-sub">${esc(MODE_LABEL[p?.mode] || "只读咨询")} · ${fixedRepliesActive(p) ? "仅固定回复免确认" : "AI 回信需你确认"}</div>
             </div>
           </div>
           <div class="peers-head-right">
-            <button type="button" class="btn sm" data-act="swag-reply-chat" title="让 Swag 结合上下文草拟回复并走审批卡">让 Swag 拟回复</button>
-            <button type="button" class="btn sm" data-act="reload-chat">刷新</button>
+            <button type="button" class="btn sm" data-act="swag-reply-chat" title="让 Swag 结合上下文草拟回复并走审批卡">Swag 拟稿</button>
+            <button type="button" class="btn sm" data-act="reload-chat" title="刷新对话" aria-label="刷新对话"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 14-2l1 4M4 13l1 4a8 8 0 0 0 14-2"/></svg></button>
             <button type="button" class="icon-btn" data-act="close" title="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
           </div>
         </header>
@@ -715,7 +728,7 @@
             <option value="reply" ${chatKind === "reply" ? "selected" : ""}>回复</option>
             <option value="fyi" ${chatKind === "fyi" ? "selected" : ""}>同步</option>
           </select>
-          <textarea id="peer-chat-input" rows="2" placeholder="直接给 ${esc(p?.name || "好友")} 发消息（Cmd/Ctrl+Enter 发送；自动拦截密钥泄露）"></textarea>
+          <textarea id="peer-chat-input" rows="2" aria-label="直接发送消息" placeholder="直接发给 ${esc(p?.name || "好友")}" title="⌘ / Ctrl + Enter 发送"></textarea>
           <button type="submit" class="btn primary" ${busy ? "disabled" : ""}>发送</button>
         </form>
       </div>
@@ -834,6 +847,7 @@
         }
         if (act === "back-list") { activeChatPeerId = null; statusBanner = null; renderModal(); return; }
         if (act === "reload-chat" && activeChatPeerId) { await loadChat(activeChatPeerId); return; }
+        if (act === "copy-topic") { await copyText(el.dataset.topic, "话题 ID 已复制"); return; }
         if (act === "load-older") { await loadOlderMessages(); return; }
         if (act === "toggle-fold" && el.dataset.msg) {
           const mid = el.dataset.msg;
@@ -923,25 +937,33 @@
         if (act === "apply-scope-preset" && id) {
           const preset = SCOPE_PRESETS[Number(el.dataset.preset)];
           const ta = $(`[data-scope-input="${CSS.escape(id)}"]`, dlg);
-          const cb = $(`[data-scope-auto="${CSS.escape(id)}"]`, dlg);
           if (preset && ta) {
-            ta.value = preset.text;
-            if (cb) cb.checked = true;
+            const next = [ta.value.trim(), preset.text].filter(Boolean).join("\n");
+            if (next.length > ta.maxLength) {
+              showBanner("err", "添加示例后会超过 400 字，请先缩短原有内容。");
+              return;
+            }
+            ta.value = next;
             ta.focus();
+            ta.setSelectionRange(next.length - preset.text.length, next.indexOf(" =", next.length - preset.text.length));
           }
           return;
         }
         if (act === "save-scope" && id) {
-          const scope = ($(`[data-scope-input="${CSS.escape(id)}"]`, dlg)?.value || "").trim();
+          const ta = $(`[data-scope-input="${CSS.escape(id)}"]`, dlg);
+          const scope = (ta?.value || "").trim();
           const auto = !!$(`[data-scope-auto="${CSS.escape(id)}"]`, dlg)?.checked;
-          if (auto && !scope && !confirm("当前未填写白名单范围，开启后将按「常规非敏感协作」自动回复（仍受防密钥泄露与 5 分钟 12 次频控保护）。建议先点上方快捷模板填写范围，仍要继续开启吗？")) {
+          const error = auto && scopeError(scope);
+          if (error) {
+            showBanner("err", error);
+            ta?.focus();
             return;
           }
           await api("PATCH", `/api/super/peers/${encodeURIComponent(id)}`, {
             auto_approve_send: auto,
             sync_scope: scope,
           }, { "X-Swag-Peer-UI": "toggle-auto-approve" });
-          showBanner("ok", auto ? "已开启「白名单范围内自动放行」，超范围仍会弹审批卡" : "已保存白名单并设为「全部逐条人工确认」");
+          showBanner("ok", auto ? "固定回复规则已保存，其他草稿仍需逐条确认" : "自动回复已关闭，草稿需逐条确认");
           await refreshState(true);
           renderModal();
           return;
@@ -996,17 +1018,6 @@
         } else if (act === "set-mode" && id) {
           await api("PATCH", `/api/super/peers/${encodeURIComponent(id)}`, { mode: el.value });
           showBanner("ok", `已切换接待级别为：${MODE_LABEL[el.value] || el.value}`);
-          await refreshState(true);
-        } else if (act === "toggle-auto" && id) {
-          const want = !!el.checked;
-          if (want && !confirm("开启「免确认直发」后，Swag 在遵守隐私红线与 5 分钟 12 次频控的前提下，无需每次弹窗即可向该好友回信。确定开启？")) {
-            el.checked = false;
-            return;
-          }
-          await api("PATCH", `/api/super/peers/${encodeURIComponent(id)}`, { auto_approve_send: want }, {
-            "X-Swag-Peer-UI": "toggle-auto-approve",
-          });
-          showBanner("ok", want ? "已开启免确认直发（可随时关闭）" : "已恢复为「每条外发需你确认」");
           await refreshState(true);
         }
       } catch (err) {

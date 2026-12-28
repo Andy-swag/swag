@@ -119,7 +119,7 @@ Swag's `/api/peer/*` engine speaks the same wire protocol as Collie v0.5+ (suppo
 | Guardrail Layer | Protection |
 | :--- | :--- |
 | **1. Strict Token Isolation** | Peer `clp_` tokens (256-bit, stored only as SHA-256 hashes in `peers`) are locked to `/api/peer/*`. They can never access terminals, files, memory, or owner APIs. |
-| **2. Approval-First Outbound Gate** | `auto_approve_send` defaults to `false`. Every AI-drafted reply requires an explicit human click in Swag chat, issuing a single-use `approval_token` bound to `peer:send + peer_id + sha256(body)`. Only a human browser session can toggle auto-approve. |
+| **2. Approval-First Outbound Gate** | `--confirm` submits a draft. Each approval binds a single action to the paired peer and the exact message, including reply and topic metadata. An owner may opt in to fixed replies such as `release = Received` in the browser. Only an exact reply to a matching incoming topic qualifies. Existing free-text rules require reconfiguration. |
 | **3. Reception Modes & Privacy Fence** | Per-peer reception levels: `notify` (quiet note only, **never wakes AI**), `advise` (default read-only advice wrapped in untrusted delimiters & privacy rules), and `propose`. Pure peer turns automatically arm `instructions.md` anti-tamper protection. |
 | **4. Outbound Secret Blocker** | Scans every outbound message (human or AI) for private keys, `clp_`/GitHub/API/Bearer tokens, and local Hub secrets before bytes leave the machine. |
 | **5. Instant Kill Switch** | Per-peer pause, revoke, blocklist (`peer_blocklist`), and a global receive master toggle. |

@@ -88,19 +88,21 @@ type dreamRecoveryRetry struct {
 var dreamRecoveredOnce sync.Once
 
 type dreamRun struct {
-	at        time.Time
-	started   bool // the dream session is up and has its prompt
-	worked    bool
-	idleAt    time.Time
-	reason    string
-	blockedAt time.Time
-	told      bool
-	machine   string // "" = hub, otherwise remote node ID
-	paneID    string
-	isPlugin  bool
-	kind      string
-	model     string
-	failWhy   string
+	generation string
+	finishing  bool
+	at         time.Time
+	started    bool // the dream session is up and has its prompt
+	worked     bool
+	idleAt     time.Time
+	reason     string
+	blockedAt  time.Time
+	told       bool
+	machine    string // "" = hub, otherwise remote node ID
+	paneID     string
+	isPlugin   bool
+	kind       string
+	model      string
+	failWhy    string
 }
 
 func resolveFleetAgentKind(s *Server, kind string) string {
@@ -329,7 +331,8 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.mu.Unlock()
 		return errors.New("Swag 正在整理记忆")
 	}
-	sp.dream = &dreamRun{at: time.Now(), reason: reason}
+	d := &dreamRun{at: time.Now(), reason: reason, generation: uuid4()}
+	sp.dream = d
 	sp.saveActiveDream(sp.dream.at, reason)
 	st := sp.st.Settings
 	kind := strings.TrimSpace(st.DreamKind)
@@ -392,14 +395,19 @@ func (sp *Super) StartDream(ctx context.Context, reason string) error {
 		sp.PullRemoteRouterMemory(bg, true)
 		sp.snapshotMemoryHistory(bg, "pre-dream-"+reason)
 		if err := sp.writeRouterFiles(); err != nil {
-			log.Printf("router files: %v", err)
+			fail(err)
+			return
 		}
 		if err := sp.writeDreamInput(); err != nil {
 			fail(err)
 			return
 		}
-		os.MkdirAll(filepath.Join(sp.routerDir(), "dreams"), 0o700)
-		resolvedKind, targetMachine, workDir, err := sp.resolveRoleLaunchTarget(bg, kind, dreamMachineWant, true)
+		if err := os.MkdirAll(filepath.Join(sp.routerDir(), "dreams"), 0o700); err != nil {
+			fail(err)
+			return
+		}
+		launch := context.WithValue(bg, dreamGenerationKey{}, d.generation)
+		resolvedKind, targetMachine, workDir, err := sp.resolveRoleLaunchTarget(launch, kind, dreamMachineWant, true)
 		if err != nil {
 			fail(err)
 			return
@@ -523,8 +531,11 @@ func (sp *Super) dismissRoutineDreamDialog(ctx context.Context, pane, workDir st
 
 func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]liveAgent) {
 	sp.mu.Lock()
-	started := d.started
+	started, finishing := d.started, d.finishing
 	sp.mu.Unlock()
+	if finishing {
+		return
+	}
 	if !started {
 		if time.Since(d.at) > 5*time.Minute { // the launcher goroutine is stuck
 			d.failWhy = "启动超 5 分钟未就绪"
@@ -612,27 +623,50 @@ func (sp *Super) driveDream(ctx context.Context, d *dreamRun, live map[string]li
 }
 
 func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
-	if ok && d.machine != "" {
-		var pullErr error
-		for attempt := 0; attempt < 2; attempt++ {
-			if attempt > 0 {
-				if sleepCtx(ctx, 2*time.Second) != nil {
-					break
-				}
+	sp.mu.Lock()
+	if d != sp.dream || d.finishing {
+		sp.mu.Unlock()
+		return
+	}
+	d.finishing = true
+	sp.mu.Unlock()
+	// A tick expires after 20s. Keep the run reserved through both 60s pull
+	// attempts while the scheduler continues to service the other workers.
+	go sp.completeDream(ctx, d, ok)
+}
+
+func (sp *Super) pullDreamResult(tick context.Context, d *dreamRun) error {
+	ctx := context.WithoutCancel(tick)
+	var err error
+	for attempt := 1; attempt <= 2; attempt++ {
+		if attempt > 1 {
+			if err := sleepCtx(ctx, 2*time.Second); err != nil {
+				return err
 			}
-			pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-			pullErr = sp.pullDreamWork(pctx, d.machine)
-			cancel()
-			if pullErr == nil {
-				break
-			}
-			log.Printf("dream pull from %s (attempt %d): %v", d.machine, attempt+1, pullErr)
 		}
-		if pullErr != nil {
+		pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		err = sp.pullDreamWork(pctx, d)
+		cancel()
+		if err == nil || errors.Is(err, errDreamConflict) {
+			break
+		}
+		log.Printf("dream pull from %s (attempt %d): %v", d.machine, attempt, err)
+	}
+	return err
+}
+
+func (sp *Super) completeDream(tick context.Context, d *dreamRun, ok bool) {
+	if ok && d.machine != "" {
+		if pullErr := sp.pullDreamResult(tick, d); pullErr != nil {
 			d.failWhy = "回传记忆目录失败"
+			if errors.Is(pullErr, errDreamConflict) {
+				d.failWhy = errDreamConflict.Error()
+			}
 			ok = false
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(tick), time.Minute)
+	defer cancel()
 	sp.closeWorkspaces(ctx, dreamLabel)
 	summary, skills, fixes, scripts, wikis := "", "", "", "", ""
 	suppressAlert := false

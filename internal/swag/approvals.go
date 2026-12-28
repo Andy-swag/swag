@@ -3,7 +3,6 @@ package swag
 import (
 	"crypto/rand"
 	"crypto/subtle"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -43,22 +42,17 @@ type approvalScope struct {
 }
 
 type approvalStore struct {
-	loaded       bool
-	byTok        map[string]*approvalToken
-	byEnt        map[string]*approvalToken
-	chatMintUses map[string]int
+	loaded bool
+	byTok  map[string]*approvalToken
+	byEnt  map[string]*approvalToken
 }
 
 func (sp *Super) ensureApprovalsLocked() *approvalStore {
 	if sp.approvals == nil {
 		sp.approvals = &approvalStore{
-			byTok:        map[string]*approvalToken{},
-			byEnt:        map[string]*approvalToken{},
-			chatMintUses: map[string]int{},
+			byTok: map[string]*approvalToken{},
+			byEnt: map[string]*approvalToken{},
 		}
-	}
-	if sp.approvals.chatMintUses == nil {
-		sp.approvals.chatMintUses = map[string]int{}
 	}
 	if sp.approvals.loaded {
 		return sp.approvals
@@ -92,6 +86,10 @@ func (sp *Super) ensureApprovalsLocked() *approvalStore {
 		if err := rows.Scan(&rec.Token, &rec.EntryID, &rec.Action, &rec.Target, &rec.PayloadSHA256, &rec.ApproveOption, &rec.Status, &cAt, &aAt, &uAt, &eAt); err != nil {
 			continue
 		}
+		// Grants from past chat turns were never bound to an approval card.
+		if rec.EntryID == "" || strings.HasPrefix(rec.EntryID, "human:") || !affirmativeApprovalOption(rec.ApproveOption) {
+			continue
+		}
 		rec.CreatedAt = time.Unix(cAt, 0)
 		if aAt > 0 {
 			rec.ActivatedAt = time.Unix(aAt, 0)
@@ -101,7 +99,7 @@ func (sp *Super) ensureApprovalsLocked() *approvalStore {
 		}
 		rec.ExpiresAt = time.Unix(eAt, 0)
 		if now.After(rec.ExpiresAt) && (rec.Status == "pending" || rec.Status == "active") {
-			continue
+			rec.Status = "expired"
 		}
 		cp := rec
 		sp.approvals.byTok[cp.Token] = &cp
@@ -112,9 +110,9 @@ func (sp *Super) ensureApprovalsLocked() *approvalStore {
 	return sp.approvals
 }
 
-func (sp *Super) persistApprovalLocked(rec *approvalToken) {
+func (sp *Super) persistApprovalLocked(rec *approvalToken) error {
 	if sp.db == nil || rec == nil {
-		return
+		return nil
 	}
 	var aAt, uAt int64
 	if !rec.ActivatedAt.IsZero() {
@@ -123,17 +121,30 @@ func (sp *Super) persistApprovalLocked(rec *approvalToken) {
 	if !rec.ConsumedAt.IsZero() {
 		uAt = rec.ConsumedAt.Unix()
 	}
-	_, _ = sp.db.Exec(`INSERT OR REPLACE INTO approval_tokens
+	_, err := sp.db.Exec(`INSERT OR REPLACE INTO approval_tokens
 		(token, entry_id, action, target, payload_sha256, approve_option, status, created_at, activated_at, consumed_at, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.Token, rec.EntryID, rec.Action, rec.Target, rec.PayloadSHA256, rec.ApproveOption, rec.Status,
 		rec.CreatedAt.Unix(), aAt, uAt, rec.ExpiresAt.Unix())
+	return err
 }
 
 func newApprovalTokenString() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return "apv_" + hex.EncodeToString(b[:])
+}
+
+// Button text is chosen by the caller. A cancel or delegation button must
+// never issue a grant, even if it was supplied as the first option.
+func affirmativeApprovalOption(opt string) bool {
+	switch strings.ToLower(strings.TrimSpace(strings.TrimLeft(opt, "✅✔☑️ "))) {
+	case "确认", "同意", "批准", "允许", "发送", "确认发送", "同意发送", "确认以我身份发送",
+		"确认回复", "确认以我身份回复", "确认删除", "确认执行", "同意执行", "批准执行",
+		"yes", "approve", "confirm", "send", "confirm send", "confirm delete":
+		return true
+	}
+	return false
 }
 
 func normalizeApprovalScope(sc approvalScope, options []string) (approvalScope, error) {
@@ -169,16 +180,23 @@ func normalizeApprovalScope(sc approvalScope, options []string) (approvalScope, 
 	if !matched {
 		return approvalScope{}, errors.New("approve_option must match one of options")
 	}
+	if !affirmativeApprovalOption(sc.ApproveOption) {
+		return approvalScope{}, errors.New("请将 --approve-option 设为明确的确认按钮，例如「确认发送」或「确认执行」")
+	}
 	return sc, nil
 }
 
 // issueApprovalForEntry creates a pending one-time approval token bound to entryID.
 func (sp *Super) issueApprovalForEntry(entryID string, sc approvalScope) error {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.issueApprovalForEntryLocked(entryID, sc)
+}
+
+func (sp *Super) issueApprovalForEntryLocked(entryID string, sc approvalScope) error {
 	if sc.Action == "" || entryID == "" {
 		return nil
 	}
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
 	st := sp.ensureApprovalsLocked()
 	now := time.Now()
 	rec := &approvalToken{
@@ -192,9 +210,31 @@ func (sp *Super) issueApprovalForEntry(entryID string, sc approvalScope) error {
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(approvalTTL),
 	}
+	if err := sp.persistApprovalLocked(rec); err != nil {
+		return err
+	}
 	st.byTok[rec.Token] = rec
 	st.byEnt[entryID] = rec
-	sp.persistApprovalLocked(rec)
+	return nil
+}
+
+func (sp *Super) revokeApprovalLocked(entryID string) error {
+	rec := sp.ensureApprovalsLocked().byEnt[entryID]
+	if rec == nil || rec.Status == "consumed" {
+		return nil
+	}
+	rec.Status = "revoked"
+	return sp.persistApprovalLocked(rec)
+}
+
+func (sp *Super) consumeApprovalLocked(rec *approvalToken, now time.Time) error {
+	rec.Status = "consumed"
+	rec.ConsumedAt = now
+	if err := sp.persistApprovalLocked(rec); err != nil {
+		rec.Status = "active"
+		rec.ConsumedAt = time.Time{}
+		return err
+	}
 	return nil
 }
 
@@ -206,24 +246,29 @@ func (sp *Super) handleApprovalPickLocked(re *Quote, pickedText string) string {
 	}
 	st := sp.ensureApprovalsLocked()
 	rec := st.byEnt[re.Entry]
-	if rec == nil || rec.Status != "pending" {
+	if rec == nil || (rec.Status != "pending" && rec.Status != "active") {
 		return ""
 	}
 	now := time.Now()
-	if now.After(rec.ExpiresAt) {
-		rec.Status = "revoked"
-		sp.persistApprovalLocked(rec)
+	picked := strings.TrimSpace(pickedText)
+	if !now.Before(rec.ExpiresAt) || sp.st.Dismissed[re.Entry] || picked != rec.ApproveOption ||
+		!affirmativeApprovalOption(picked) {
+		_ = sp.revokeApprovalLocked(re.Entry)
 		return ""
 	}
-	picked := strings.TrimSpace(pickedText)
-	if picked != rec.ApproveOption || picked == "" || strings.Contains(picked, "自行拍板") {
-		rec.Status = "revoked"
-		sp.persistApprovalLocked(rec)
+	if rec.Status != "pending" {
 		return ""
 	}
 	rec.Status = "active"
 	rec.ActivatedAt = now
-	sp.persistApprovalLocked(rec)
+	if err := sp.persistApprovalLocked(rec); err != nil {
+		rec.Status = "revoked"
+		return ""
+	}
+	return rec.deliveryNote()
+}
+
+func (rec *approvalToken) deliveryNote() string {
 	return "\n[approval token=" + rec.Token + " action=" + rec.Action + " target=" + rec.Target + " payload_sha256=" + rec.PayloadSHA256 + "]"
 }
 
@@ -258,7 +303,7 @@ func (s *Server) superApprovalConsume(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "code": "token_already_consumed", "error": "approval token already consumed"})
 		return
 	}
-	if rec.Status != "active" {
+	if rec.Status != "active" || sp.st.Dismissed[rec.EntryID] {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "code": "token_not_active", "error": "approval token is not active"})
 		return
 	}
@@ -273,9 +318,10 @@ func (s *Server) superApprovalConsume(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "code": "scope_mismatch", "error": "approval token scope mismatch"})
 		return
 	}
-	rec.Status = "consumed"
-	rec.ConsumedAt = now
-	sp.persistApprovalLocked(rec)
+	if err := sp.consumeApprovalLocked(rec, now); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "保存审批状态失败，未放行"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"token":          rec.Token,
@@ -285,50 +331,8 @@ func (s *Server) superApprovalConsume(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-const humanTurnApprovalWindow = 15 * time.Minute
-
-// consumeFreshHumanChatTurnLocked proves the active Hub turn is grounded in an
-// authentic owner `chat` message (within 15m) with no intervening `timer` or
-// external untrusted trigger (`peer:*`, `webhook:*`). Returns the trigger ID.
-func (sp *Super) consumeFreshHumanChatTurnLocked(now time.Time) (string, bool) {
-	if sp == nil || sp.routerInstructionsGuard != nil || sp.st == nil {
-		return "", false
-	}
-	var latestChat *Trigger
-	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
-		t := sp.st.Triggers[i]
-		if t == nil {
-			continue
-		}
-		src := strings.ToLower(strings.TrimSpace(t.Source))
-		switch src {
-		case "chat":
-			latestChat = t
-		case "worker", "system", "router", "":
-			continue
-		default:
-			// Intervening timer, peer:*, or webhook:* trigger stops inheritance.
-			return "", false
-		}
-		if latestChat != nil {
-			break
-		}
-	}
-	if latestChat == nil || now.Sub(latestChat.At) > humanTurnApprovalWindow {
-		return "", false
-	}
-	st := sp.ensureApprovalsLocked()
-	if st.chatMintUses[latestChat.ID] >= 4 {
-		return "", false
-	}
-	st.chatMintUses[latestChat.ID]++
-	return latestChat.ID, true
-}
-
-// superApprovalMintHuman mints a single-use active approval token when the
-// human owner explicitly asked to send in a fresh chat turn, eliminating
-// redundant second-card double-checks for Feishu/peer outbound senders while
-// keeping timers, webhooks, and external peers strictly fail-closed (403).
+// superApprovalMintHuman retrieves an existing card approval for older clients.
+// It never creates another grant, even if the most recent trigger is a chat.
 func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Action        string `json:"action"`
@@ -349,38 +353,30 @@ func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) 
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	now := time.Now()
-	trigID, ok := sp.consumeFreshHumanChatTurnLocked(now)
-	if !ok {
+	var rec *approvalToken
+	for _, candidate := range sp.ensureApprovalsLocked().byEnt {
+		if candidate.Action != act || candidate.Target != tgt || candidate.PayloadSHA256 != sha ||
+			candidate.Status != "active" || !now.Before(candidate.ExpiresAt) || sp.st.Dismissed[candidate.EntryID] {
+			continue
+		}
+		if rec == nil || candidate.ActivatedAt.After(rec.ActivatedAt) {
+			rec = candidate
+		}
+	}
+	if rec == nil {
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"ok":    false,
-			"code":  "human_chat_turn_required",
-			"error": "当前不是主人直接发起/确认的对话回合，必须先向主人弹卡片确认一次",
+			"code":  "approval_required",
+			"error": "没有与操作、收件人和正文匹配的有效确认。请用 swag reply --approval-action、--approval-target、--approval-sha256 和 --opt 发起确认卡，等待主人点选后再发送。",
 		})
 		return
 	}
-	st := sp.ensureApprovalsLocked()
-	rec := &approvalToken{
-		Token:         newApprovalTokenString(),
-		EntryID:       "human:" + trigID,
-		Action:        act,
-		Target:        tgt,
-		PayloadSHA256: sha,
-		ApproveOption: "human_chat_turn",
-		Status:        "active",
-		CreatedAt:     now,
-		ActivatedAt:   now,
-		ExpiresAt:     now.Add(5 * time.Minute),
-	}
-	st.byTok[rec.Token] = rec
-	sp.persistApprovalLocked(rec)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"token":          rec.Token,
 		"action":         rec.Action,
 		"target":         rec.Target,
 		"payload_sha256": rec.PayloadSHA256,
-		"trigger_id":     trigID,
+		"entry_id":       rec.EntryID,
 	})
 }
-
-var _ = (*sql.DB)(nil)

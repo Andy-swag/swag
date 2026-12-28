@@ -58,31 +58,42 @@ func (sp *Super) computeMsgStatesLocked(now time.Time, routerWorking bool) map[s
 		if t.Status == "queued" {
 			queuedByRef[t.Ref] = true
 		} else if t.Status == "delivered" {
-			if prev, ok := deliveredByRef[t.Ref]; !ok || t.At.After(prev) {
-				deliveredByRef[t.Ref] = t.At
+			at := t.DeliveredAt
+			if at.IsZero() {
+				at = t.At
+			}
+			if prev, ok := deliveredByRef[t.Ref]; !ok || at.After(prev) {
+				deliveredByRef[t.Ref] = at
 			}
 		}
 	}
-	seenSwagAfter := false
-	checked := 0
-	for i := len(sp.st.Entries) - 1; i >= 0 && checked < 20; i-- {
+	answered := map[string]bool{}
+	var unquoted time.Time
+	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
 		if e == nil || e.Thread != mainThread {
 			continue
 		}
 		if e.Role == "swag" {
-			seenSwagAfter = true
-			break
+			if e.Re != nil {
+				answered[e.Re.Entry] = true
+			} else {
+				unquoted = e.At
+			}
+			continue
 		}
 		if e.Role != "user" {
 			continue
 		}
-		checked++
-		if seenSwagAfter {
-			break
+		if answered[e.ID] || e.External {
+			continue
 		}
 		if queuedByRef[e.ID] {
 			out[e.ID] = "queued"
+			continue
+		}
+		if !unquoted.IsZero() && !unquoted.Before(deliveredByRef[e.ID]) {
+			unquoted = time.Time{}
 			continue
 		}
 		if delAt, ok := deliveredByRef[e.ID]; ok {

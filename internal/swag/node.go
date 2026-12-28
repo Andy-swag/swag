@@ -105,7 +105,7 @@ func runNode(args []string) {
 		bin = r
 	}
 	bin = stableBin(bin, swagDir())
-	srv := &Server{herdr: newHerdr(*sock, host, home), home: home, node: true}
+	srv := &Server{herdr: newHerdr(*sock, host, home), home: home, node: true, nodeID: cfg.ID}
 	api := srv.NodeRoutes()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

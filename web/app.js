@@ -96,6 +96,9 @@
   async function api(path, opts = {}) {
     const r = routeReq(path, opts.body, opts.hub);
     const headers = opts.body ? { "Content-Type": "application/json" } : {};
+    if (opts.resolveDelivery && !r.hub) headers["X-Swag-Peer-UI"] = "resolve-delivery";
+    if (opts.resolveMemory && !r.hub) headers["X-Swag-Peer-UI"] = "resolve-memory";
+    if (opts.approvalPick && !r.hub) headers["X-Swag-Peer-UI"] = "approval-pick";
     if (r.hub) headers.Authorization = "Bearer " + r.hub.token;
     const res = await fetch(r.url, {
       method: opts.body ? "POST" : (opts.method || "GET"),
@@ -456,7 +459,7 @@
   const paneOf = (name) => state.agents.find((a) => a.name === name)?.pane_id;
   // A worker's status as the sidebar shows it (which knows when it waits on
   // background work), else as Swag last saw it.
-  const workerStatus = (w) => (!w.ended && state.agents.find((a) => a.name === w.name)?.status) || w.status;
+  const workerStatus = (w) => (!w.ended && state.agents.find((a) => a.name === w.name && (w.pane_id ? a.pane_id === w.pane_id : (a.machine || "") === (w.machine || "")))?.status) || w.status;
   const workerBusy = (w) => !w.ended && ["working", "starting", "waiting"].includes(workerStatus(w));
   const find = (id) => state.agents.find((a) => a.pane_id === id) || state.shells.find((a) => a.pane_id === id);
   // What to call an agent: the session's own title; a handle like "agy-1" says
@@ -478,7 +481,7 @@
       : v.is_agent ? `${named}${KIND_LABEL[v.kind] || v.kind} · ${where}${base(tilde(v.cwd))}` : where + tilde(v.cwd);
     return `<li><a class="item ${view === "pane" && v.pane_id === current ? "active" : ""}" href="#/p/${encodeURIComponent(v.pane_id)}">
       <span class="glyph">${glyph(v)}</span>
-      <span class="body"><div class="name">${isSwagOwned(v) && v.name !== ROUTER ? `<span class="nm">${esc(title(v))}</span><span class="by-swag">Swag 派出</span>` : esc(v.is_agent ? title(v) : v.workspace_label || base(tilde(v.cwd)))}</div><div class="sub">${esc(sub)}</div></span>
+      <span class="body"><div class="name">${isSwagOwned(v) && v.name !== ROUTER ? `<span class="nm">${esc(title(v))}</span><span class="by-swag">已派发</span>` : esc(v.is_agent ? title(v) : v.workspace_label || base(tilde(v.cwd)))}</div><div class="sub">${esc(sub)}</div></span>
       <span class="dot ${esc(v.status)}" title="${esc(STATUS_LABEL[v.status] || v.status)}"></span></a></li>`;
   }
 
@@ -514,7 +517,8 @@
     const r = sup.router || {};
     const active = sup.workers.filter((w) => !w.ended);
     const running = active.filter(workerBusy).length;
-    $("#nav-swag-sub").textContent = deckStatus(r.status) + (running ? ` · ${running} 个任务在跑` : active.length ? ` · 派出 ${active.length} 个` : "");
+    $("#nav-swag-sub").textContent = SwagUI.phase(r, $("#router-status"), deckStatus(r.status)) + (running ? ` · ${running} 个任务在跑` : active.length ? ` · 派出 ${active.length} 个` : "");
+    if (sup.uncertain_deliveries?.length) $("#nav-swag-sub").textContent = sup.uncertain_deliveries.length + " 项投递待核实";
     // The next time Swag set itself to look again, under 自动化 where its
     // timers are: "明天 09:00 再看：复查 paper_df…".
     const f = sup.follow;
@@ -846,23 +850,13 @@
     if (hadFocus) sc.focus({ preventScroll: true });
   }
 
-  function optimisticallyResolved(id, list = chatEntries()) {
-    if (dismissedLocal.has(id)) return true;
-    if (!pendingSays.length) return false;
-    if (pendingSays.some((m) => m.re?.entry === id)) return true;
-    if (!pendingSays.some((m) => !m.re?.entry)) return false;
-    const idx = list.findIndex((e) => e.id === id);
-    if (idx < 0) return false;
-    for (let j = idx + 1; j < list.length; j++) {
-      if (list[j].role === "swag") return false;
-    }
-    return true;
+  function optimisticallyResolved(id) {
+    return dismissedLocal.has(id) || pendingSays.some((m) => m.re?.entry === id);
   }
   function activePending() {
     const list = sup.pending || [];
     if (!list.length) return [];
-    const entries = pendingSays.length ? chatEntries() : sup.entries;
-    return list.filter((p) => p?.id && !optimisticallyResolved(p.id, entries));
+    return list.filter((p) => p?.id && !optimisticallyResolved(p.id));
   }
   function clientPinSummary(e) {
     if (!e) return "";
@@ -960,7 +954,7 @@
         pendingListSig = listSig;
         const pendRows = [...pend].reverse().map((p) => `<div class="pending-item">
           <button type="button" class="pending-jump" data-goto-pending="${esc(p.id)}" title="${esc(p.summary)}">
-            <span class="pending-dot"></span>${pinIds.has(p.id) ? `<span class="pending-both-pin" title="已钉住">${ICON_PIN}</span>` : ""}<span class="pending-sum">${esc(p.summary)}</span><span class="pending-time">${esc(sepTime(p.at))}</span>
+            <span class="pending-kind">${p.approval ? "审批" : p.check ? "查阅" : "决策"}</span>${pinIds.has(p.id) ? `<span class="pending-both-pin" title="已钉住">${ICON_PIN}</span>` : ""}<span class="pending-sum">${esc(p.summary)}</span><span class="pending-time">${esc(sepTime(p.at))}</span>
           </button><button type="button" class="pending-x" data-dismiss="${esc(p.id)}" title="忽略" aria-label="忽略">${ICON_X}</button>
         </div>`);
         const pinRows = [...pinsOnly].reverse().map((p) => {
@@ -1349,11 +1343,11 @@
     $("#router-kind").textContent = KIND_LABEL[r.kind] || r.kind || "";
     const st = $("#router-status");
     st.className = "status " + deckDot(r.status);
-    st.innerHTML = `<span class="dot ${esc(deckDot(r.status))}"></span>${esc(r.replied ? "在收尾" : deckStatus(r.status))}`;
+    st.innerHTML = `<span class="dot ${esc(deckDot(r.status))}"></span>${esc(r.replied ? "在收尾" : SwagUI.phase(r, st, deckStatus(r.status)))}`;
     // While Swag is busy, say so where the answer will appear, as the
     // other agents' sessions do; the header keeps the resting states.
     const busy = r.replied ? null : { working: "Swag 在想…", starting: "Swag 正在醒来…", blocked: "Swag 在等你在电脑上确认", dreaming: "Swag 在做梦，整理完记忆会自己醒来" }[r.status];
-    st.hidden = !!busy;
+    st.hidden = !!busy && !r.phase;
     window.SwagChat?.syncWorkingRow?.(wk, busy, "working-row say " + (r.status === "working" ? "working" : deckDot(r.status)), busy ? `<span class="avatar"><img src="/icon.svg" alt=""></span><span class="wk-t">${esc(busy)}</span>` : "");
     $("#router-queue").textContent = sup.paused ? "已暂停投递" : routerQueued() ? `${routerQueued()} 条事件排队中` : "";
     const cx = $("#router-ctx");
@@ -1365,21 +1359,11 @@
 
     const active = sup.workers.filter((w) => !w.ended);
     if (view === "swag") renderTarget();
-    const crewHTML = active.map((w) => {
-      const pane = paneOf(w.name) || w.pane_id;
-      return `<a class="chip" ${pane ? `href="#/p/${encodeURIComponent(pane)}" title="点击查看 ${esc(w.name)} 的实时执行过程"` : ""}><span class="dot ${esc(workerStatus(w))}" title="${esc(STATUS_LABEL[workerStatus(w)] || "")}"></span>${esc(w.name)}<span class="k">${esc(KIND_LABEL[w.kind] || w.kind)}</span></a>`;
-    }).join("");
+    const crewHTML = SwagUI.activity(active, sup.uncertain_deliveries || [], {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL});
     if (crewHTML !== prevCrew) crew.innerHTML = crewHTML;
     let html = "", prevRole = "";
     if (!sup.entries.length && !pendingSays.length) {
-      html = `<div class="hello"><img src="/icon.svg" alt="">
-        <h3>一个入口，管一群 agent</h3>
-        <p>把事情告诉 Swag。它会理解上下文、拆好活，交给 Claude、Codex 或 Antigravity 在你的机器上并行去做，只在需要你决定或验收时出声。</p>
-        <div class="ideas">
-          <button data-idea="看一下 ~/agent-workspace 里最近改动最多的三个项目，各派一个 agent 检查有没有失败的测试，最后给我一句话总结。">并行检查三个项目的测试</button>
-          <button data-idea="每天早上 9 点帮我看一下各个任务的进展，有卡住的就告诉我。">每天 9 点汇报进展</button>
-          <button data-idea="以后 GitHub 上有人评论 @swag 的 issue，就派一个 agent 去复现，确认后再告诉我。">把 GitHub 评论变成任务</button>
-        </div></div>`;
+      html = SwagUI.welcome;
     } else {
       let prev = "", lastAt = 0;
       // What a reply is about shows as a quoted line, unless it is plain
@@ -1406,7 +1390,7 @@
         if (opts.length) {
           const isPend = entryPending(idx, e.id), reo = !isPend && !!window.SwagChat?.reopenedOpts?.has(e.id);
           if (!isPend && !reo) return window.SwagChat?.renderResolvedReplyOpts?.(e, idx, allEntries, esc) || "";
-          return `<div class="reply-opts${reo ? " is-reopened" : ""}" data-entry="${esc(e.id)}">${opts.map((o) => `<button type="button" class="reply-opt" data-opt="${esc(o)}">${esc(o)}</button>`).join("")}${opts.length >= 2 ? `<button type="button" class="reply-opt reply-delegate" data-opt="你结合上下文自行拍板并执行即可">你决定</button>` : ""}<button type="button" class="reply-opt reply-custom-btn" data-custom-opt>自定义…</button>${reo ? `<button type="button" class="reply-reopen" data-reopen-opts="${esc(e.id)}">收起</button>` : ""}</div>`;
+          return SwagUI.choices(e, esc, reo);
         }
         if (e.check && entryPending(idx, e.id)) {
           return `<div class="reply-opts reply-check" data-entry="${esc(e.id)}"><button type="button" class="reply-ack" data-ack="${esc(e.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>已看</button></div>`;
@@ -1439,16 +1423,17 @@
           prev = "";
         }
         if (at) lastAt = at;
-        const cont = e.role === "swag" && prev === "swag";
+        const decision = e.options?.length && entryPending(ei, e.id);
+        const cont = e.role === "swag" && prev === "swag" && !decision;
         prev = prevRole = e.role;
         const tip = at ? ` title="${esc(fullTime(at))}" data-time="${esc(sepTime(at))}"` : "";
         const pinned = !!(e.id && pinIds.has(e.id));
         const pinBadge = pinned ? `<div class="pin-ind">${ICON_PIN}<span>已钉住</span></div>` : "";
         if (e.role === "user") {
-          html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${quote(e)}${userText(e.text)}</div>${sup.msg_states?.[e.id] ? `<span class="msg-st st-${esc(sup.msg_states[e.id])}">${sup.msg_states[e.id] === "queued" ? "排队中" : sup.msg_states[e.id] === "processing" ? "处理中" : "未回复"}</span>` : ""}${mineActs(e, at, pinned)}</div>`;
+          html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${e.external ? '<span class="external-label">外部参考</span>' : ""}${quote(e)}${userText(e.text)}</div>${sup.msg_states?.[e.id] ? `<span class="msg-st st-${esc(sup.msg_states[e.id])}">${sup.msg_states[e.id] === "queued" ? "排队中" : sup.msg_states[e.id] === "processing" ? "处理中" : "未回复"}</span>` : ""}${mineActs(e, at, pinned)}</div>`;
           lastUser = e.id; sinceUser = 0; lastEvent = ""; sinceDeck++;
         } else if (e.role === "swag") {
-          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${window.SwagSuggest?.renderSuggest?.(e, ei, allEntries, esc) || ""}${msgActs(e, at, pinned)}</div></div>`;
+          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${decision ? SwagUI.heading(e) : ""}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${window.SwagSuggest?.renderSuggest?.(e, ei, allEntries, esc) || ""}${msgActs(e, at, pinned)}</div></div>`;
           sinceUser++; lastEvent = ""; lastDeck = e.id; sinceDeck = 0;
         } else {
           lastEvent = e.ref || "";
@@ -1742,7 +1727,7 @@
   }
   // The default model and effort belong to the default kind of agent; any
   // other kind starts from that agent's own settings.
-  const modelDefaults = (t) => t.kind === targetDefault.kind ? { model: targetDefault.model, effort: targetDefault.effort } : { model: "", effort: "" };
+  const modelDefaults = (t) => targetDefault && t.kind === targetDefault.kind ? { model: targetDefault.model, effort: targetDefault.effort } : { model: "", effort: "" };
   const modelNow = (t) => { const d = modelDefaults(t); return { model: t.model ?? d.model, effort: t.effort ?? d.effort, d }; };
   let chipSeq = 0;
   async function renderModelChips() {
@@ -1786,7 +1771,7 @@
   });
   $("#t-effort").addEventListener("change", (e) => { pick({ effort: e.target.value || modelDefaults(targetNow()).effort }); renderModelChips(); });
   const targetNow = () => {
-    const d = targetDefault || { machine: "", kind: "claude", model: "", effort: "" };
+    const d = targetDefault || { machine: "", kind: "codex", model: "", effort: "" };
     const t = { ...d };
     for (const [k, v] of Object.entries(target || {})) if (v !== undefined) t[k] = v;
     if (target && "kind" in target && t.kind !== d.kind) { t.model = target.model; t.effort = target.effort; }
@@ -1822,7 +1807,7 @@
     renderSuper({ force: true, scrollBottom: !opts.keepScroll });
     let r;
     try {
-      r = await api("/api/super/say", { body: { text, re: re?.entry || "",
+      r = await api("/api/super/say", { approvalPick: opts.approvalPick, body: { request_id: crypto.randomUUID?.() || (Date.now() + "-" + Math.random()), text, re: re?.entry || "",
       machine: "machine" in p ? (t.machine || "local") : "",
       kind: "kind" in p ? t.kind : "",
       model: "model" in p || "kind" in p ? model : "",
@@ -1846,14 +1831,14 @@
     if (!sup.router?.alive) toast("正在唤醒 Swag…");
   }
 
-  const sendReplyOpt = async (grp, text) => {
+  const sendReplyOpt = async (grp, text, approvalPick = false) => {
     if (!grp || grp.dataset.busy || !text) return;
     grp.dataset.busy = "1";
     grp.querySelectorAll("button,input").forEach((x) => { x.disabled = true; });
     const id = grp.dataset.entry, e = chatEntries().find((x) => x.id === id);
     if (replyTo?.entry === id) setReply(null);
     const sc = $("#super-thread")?.parentElement, keepScroll = !!(sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > AT_BOTTOM_PX);
-    try { await sendSuper(text, e ? { entry: e.id, who: "Swag", text: e.text } : { entry: id, who: "Swag", text: "" }, false, { keepScroll }); }
+    try { await sendSuper(text, e ? { entry: e.id, who: "Swag", text: e.text } : { entry: id, who: "Swag", text: "" }, false, { keepScroll, approvalPick }); }
     catch (err) { delete grp.dataset.busy; grp.querySelectorAll("button,input").forEach((x) => { x.disabled = false; }); toast(err.message, "attn"); }
   };
   $("#super-thread").addEventListener("click", (ev) => {
@@ -1862,7 +1847,7 @@
     if (reo) { const id = reo.dataset.reopenOpts, s = window.SwagChat?.reopenedOpts; if (id && s) { s.has(id) ? s.delete(id) : s.add(id); renderSuper({ force: true }); } return; }
     if (cus) { const grp = cus.closest(".reply-opts[data-entry]"), e = narrow() && chatEntries().find((x) => x.id === grp?.dataset.entry); if (e) { setReply(e); return; } window.SwagChat?.toggleCustomReplyOpt?.(grp, cus, sendReplyOpt); return; }
     const b = ev.target.closest(".reply-opt[data-opt]"), grp = b?.closest(".reply-opts[data-entry]");
-    if (b) { window.SwagChat?.reopenedOpts?.delete(grp?.dataset.entry); sendReplyOpt(grp, b.dataset.opt); }
+    if (b) { window.SwagChat?.reopenedOpts?.delete(grp?.dataset.entry); sendReplyOpt(grp, b.dataset.opt, true); }
   });
 
   $("#pending-wrap").addEventListener("click", (ev) => {
@@ -1940,10 +1925,10 @@
       if (tab === "inbox") {
         const r = await api("/api/super/triggers");
         if (stale()) return;
-        window.SwagPanels?.renderInbox?.(body, r.triggers || [], r.acked || {}, r.active_workers || {}, api, esc, toast, () => loadAuto(), r.need_reasons || null, (txt, re) => { location.hash = "#/swag"; sendSuper(txt, re); }, r.threads || []);
+        window.SwagPanels?.renderInbox?.(body, r.triggers || [], r.acked || {}, r.active_workers || {}, api, esc, toast, () => loadAuto(), r.need_reasons || null, async (txt, re) => { await sendSuper(txt, re); location.hash = "#/swag"; }, r.threads || []);
         applyAfter();
       } else if (tab === "todos" && window.SwagPanels?.renderTodos) {
-        await window.SwagPanels.renderTodos(body, api, esc, toast, (txt, re) => { location.hash = "#/swag"; sendSuper(txt, re); });
+        await window.SwagPanels.renderTodos(body, api, esc, toast, async (txt, re, approvalPick) => { await sendSuper(txt, re, false, { approvalPick }); location.hash = "#/swag"; });
         if (!stale()) applyAfter();
       } else if (tab === "memory") {
         const r = await api("/api/super/memory");
@@ -2005,7 +1990,7 @@
     const card = (f, o = {}) => {
       const edit = !f.legacy && o.edit !== false;
       const sub = o.sub ?? firstLine(f.text, "");
-      return `<details class="mem-fold" ${o.open ? "open" : ""} data-path="${esc(f.name)}"><summary>
+      return `<details class="mem-fold" ${o.open ? "open" : ""} data-path="${esc(f.name)}" data-revision="${esc(f.revision || "")}"><summary>
           <span class="mono mem-name">${esc(o.label || f.name)}</span><span class="grow mem-sub">${esc(sub)}</span><span class="muted mem-size">${kb(f.size)}</span></summary>
         <div class="mem-body msg assistant" data-view>${md(f.text)}</div>
         ${edit ? `<div class="mem-tools">${o.crew ? crew(f) : ""}<span class="muted grow">${esc(dayTime(f.mod))} 更新</span><button class="btn small" data-act="mem-edit">编辑</button></div>
@@ -2021,8 +2006,8 @@
     const done = by((f) => f.name.startsWith("tasks/done/")).sort((a, b) => new Date(b.mod) - new Date(a.mod));
     const msgs = by((f) => f.name === "messages.md");
     const legacy = by((f) => f.legacy);
-    return `<p class="panel-intro">Swag 的长期记忆在 <code>${esc(r.dir)}/memory</code>，按用途分开：每次新会话只先读<b>指令、笔记索引、进行中的任务和最近说过的话</b>，其余需要时再看。
-      「做梦」时，Swag 回顾最近的会话来整理记忆：替换过时的条目，发现只有跨多次对话才看得出的习惯（标记为 inferred）。</p>
+    return `<div class="memory-status" data-state="${esc(r.sync?.state || "local")}"><b>${esc(SwagUI.syncText(r.sync))}</b><span>${r.sync?.state === "conflict" ? "比较以下文件，选择需要同步的版本。" : "每次会话先读取指令、索引、进行中的任务和最近消息。"}</span>
+      ${(r.sync?.conflicts || []).map(path => `<button class="btn" type="button" data-conflict="${esc(path)}">比较版本 · ${esc(path)}</button>`).join("")}</div>
       <div class="card"><div class="mem-dream"><span class="dot ${r.dreaming ? "starting" : "asleep"}"></span><span class="grow">${dream}</span>
         <button class="btn small" data-act="dream-now" ${r.dreaming ? "disabled" : ""}>${r.dreaming ? "做梦中…" : "现在整理"}</button></div>
         <div class="mem-dream mem-load"><span class="grow">每次新会话先读：<b class="${over ? "warn" : ""}">${kb(r.loaded)}</b> / 建议 ${kb(r.budget)} 以内${over ? "（偏大，做梦时会精简）" : ""}</span><a class="btn small" href="/api/super/memory/export" download>导出 ZIP</a><button type="button" class="btn small" data-act="mem-import">导入 ZIP</button></div></div>
@@ -2116,7 +2101,7 @@
         <button class="btn ghost small" data-del-timer="${esc(t.id)}">删除</button></li>`;
     const machOpts = [`<option value="">自动（由 Swag 决定）</option>`, ...(state.machines || []).map((m) => `<option value="${esc(m.local ? "hub" : m.name)}">${esc(m.name)}${m.local ? "（hub）" : m.online ? "" : "（离线）"}</option>`)].join("");
     const roleOpts = [`<option value="">默认</option>`, ...["infra-worker", "dev-worker", "ops-auditor", "router"].map((rn) => `<option value="${rn}">${rn}</option>`)].join("");
-    return `<p class="panel-intro">到点会给 Swag（或某个 agent）发一条消息：每天的例行检查、过一会儿的跟进提醒。Swag 自己也会设定时来跟进。</p>
+    return `<p class="panel-intro">按计划把任务交给 Swag 或指定助手，支持单次提醒和周期执行。</p>
       <div class="card"><div class="card-h">新建定时</div>
         <form class="form tm-form" id="timer-form" data-mode="weekdays">
           <div class="tm-field">
@@ -2220,6 +2205,7 @@
     };
   }
   function bindSettings(form) {
+    SwagUI.settingsIndex(form);
     if (!form || form._bound) return;
     form._bound = true;
     for (const who of ["router", "worker", "dream"]) {
@@ -2284,13 +2270,13 @@
     setTimeout(() => bindSettings($("#settings-form")));
     return `<form class="settings" id="settings-form">
       <section class="card set-sec">
-        <header><h4>Swag 自己（Router）</h4><p>只负责理解、分派和回复，轻量快速的模型就够。它在 <code>${esc(tilde(r.router_dir))}</code> 里工作：ROUTER.md 是操作手册，memory/ 是长期记忆。</p></header>
+        <header><h4>主助手 · Router</h4><p>负责理解请求、分派任务并汇总结果。${r.router_dir ? `工作目录为 <code>${esc(tilde(r.router_dir))}</code>。` : ""}</p></header>
         <div class="set-grid three">
           <label>Agent<select name="router_kind" data-title="Swag 自己用的 agent">${kindOpts(s.router_kind)}</select></label>
           ${modelPick("router", s.router_model, s.router_effort)}
         </div>
         <div class="set-grid">
-          <label>运行机器<select name="router_machine" data-pick="compact" data-title="Router 运行机">${machSelOpts(s.router_machine, "hub（默认，离线自动回退）")}</select><small>指定到其他机器时，若离线会自动回退到 hub</small></label>
+          <label>运行机器<select name="router_machine" data-pick="compact" data-title="Router 运行机">${machSelOpts(s.router_machine, "Hub（默认）")}</select><small>远端离线时，仅在 Hub 允许派活且支持该助手时回退。</small></label>
           <label>AK 凭据方案<input name="router_auth_profile" class="mono" value="${esc(s.router_auth_profile || "")}" placeholder="default（留空用本机默认）" autocorrect="off" autocapitalize="off" spellcheck="false"><small>对应 ~/.swag/profiles.json 里的方案名</small></label>
         </div>
         <details class="set-adv" ${(s.router_args || []).length ? "open" : ""}><summary>更多启动参数</summary>
@@ -2299,7 +2285,7 @@
       </section>
 
       <section class="card set-sec">
-        <header><h4>派活默认</h4><p>Swag 派 agent 干活时默认这样启动；你说「用 Codex…」「在 Mac 上…」或指定角色时它会自己换。</p></header>
+        <header><h4>任务默认值</h4><p>没有指定角色、电脑或模型时，助手按以下配置启动。</p></header>
         <div class="set-grid three">
           <label>Agent<select name="worker_kind" data-title="派活默认用">${kindOpts(s.worker_kind)}</select></label>
           ${modelPick("worker", s.worker_model, s.worker_effort)}
@@ -2314,12 +2300,12 @@
       </section>
       <section class="card set-sec" id="roles-section"></section>
       <section class="card set-sec">
-        <header><h4>机器派活池（Group）与外部会话做梦收录</h4><p>新加入的机器默认不进入派活池（observe），勾选「派活」后才允许 Router 与定时任务自动派发；勾选「外部会话纳入做梦」后，该机器桌面版/独立对话会参与夜间做梦提炼。</p></header>
+        <header><h4>设备派活与会话收录</h4><p>新加入的机器默认不进入派活池（observe），勾选「派活」后才允许 Router 与定时任务自动派发；勾选「外部会话纳入做梦」后，该机器桌面版/独立对话会参与夜间做梦提炼。</p></header>
         <div id="mach-policies">${machRows}</div>
       </section>
 
       <section class="card set-sec">
-        <header><h4>记忆与做梦（Dream）</h4><p>每晚回顾对话并整理 memory/；可指定在某台机器（如远端开发机）上做梦，完成后自动回写 hub 并向所有在线机器同步只读镜像（<code>~/.swag/memory-mirror/</code>）。</p></header>
+        <header><h4>记忆整理 · Dream</h4><p>每晚回顾对话并整理 memory/；可指定在某台机器（如远端开发机）上做梦，完成后自动回写 hub 并向所有在线机器同步只读镜像（<code>~/.swag/memory-mirror/</code>）。</p></header>
         <div class="set-grid">
           <label>上下文用到多少时换新会话<select name="rotate_pct" data-pick="compact" data-title="上下文用到多少时换新会话">${[50, 60, 70, 80, -1].map((p) => `<option value="${p}" ${(s.rotate_pct || 60) === p ? "selected" : ""}>${p < 0 ? "从不" : p + "%"}</option>`).join("")}</select><small>窗口大小按 agent 自己的设置算</small></label>
           <label>每晚做梦<select name="dream_at" data-pick="compact" data-title="每晚做梦">${["02:00", "04:00", "06:00", "off"].map((t) => `<option value="${t}" ${(s.dream_at || "04:00") === t ? "selected" : ""}>${t === "off" ? "不做" : t}</option>`).join("")}</select><small>当天没有新对话就跳过</small></label>
@@ -2371,9 +2357,11 @@
         toast(`已添加：${describeSpec(r.spec)}`);
         loadAuto();
       } else if (f.classList.contains("mem-edit")) {
-        await api("/api/super/memory", { body: { path: f.closest("[data-path]").dataset.path, text: f.text.value } });
+        const { path, revision } = f.closest("[data-path]").dataset;
+        const res = await api("/api/super/memory", { body: { path, revision: revision || undefined, text: f.text.value } });
         memEditing = false;
-        toast("已保存");
+        $("#auto-body")._memSig = "";
+        toast(SwagUI.syncText(res.sync));
         loadAuto();
       } else if (f.id === "settings-form") {
         const cur = (await api("/api/super/settings")).settings;
@@ -2421,6 +2409,14 @@
   for (const el of [$("#auto-body"), $("#prefs-body")]) el.addEventListener("click", async (e) => {
     const t = e.target.closest("button");
     if (!t) return;
+    if (t.dataset.conflict) {
+      if (memEditing) return toast("请先保存或取消当前编辑");
+      t.disabled = true;
+      try { await SwagUI.compareMemory(t.dataset.conflict, api, esc, toast, () => loadAuto()); }
+      catch (err) { toast(err.message, "attn"); }
+      finally { t.disabled = false; }
+      return;
+    }
     if (t.dataset.act === "mem-edit" || t.dataset.act === "mem-cancel") {
       const box = t.closest("[data-path]");
       memEditing = t.dataset.act === "mem-edit";
@@ -2444,7 +2440,7 @@
       try {
         const res = await api("/api/super/memory/sync", { body: {} });
         const summary = Object.entries(res.results || {}).map(([k, v]) => `${k}: ${v}`).join("；") || "无在线远程节点";
-        toast("记忆镜像已同步：" + summary);
+        toast(SwagUI.syncText(res.sync) + " · 镜像 " + summary);
       } catch (err) { toast(err.message, "attn"); }
       t.disabled = false; t.textContent = "立即同步镜像";
       return;
@@ -2876,7 +2872,7 @@
     if (t === "system") delete root.dataset.theme; else root.dataset.theme = t;
     if (x === "normal") delete root.dataset.text; else root.dataset.text = x;
     const dark = t === "dark" || (t === "system" && darkMQ.matches);
-    $$('meta[name="theme-color"]').forEach((m) => { m.removeAttribute("media"); m.content = dark ? "#151114" : "#fdf9f8"; });
+    $$('meta[name="theme-color"]').forEach((m) => { m.removeAttribute("media"); m.content = dark ? "#1e181f" : "#fffbfc"; });
     dispatchEvent(new Event("swag:theme"));
   }
   darkMQ.addEventListener("change", applyLook);
@@ -3018,20 +3014,20 @@
     const typed = [...document.querySelectorAll("#add-hub input")].map((i) => i.value);
 
     $("#devices-body").innerHTML = `
-      <p class="panel-intro">Swag 适合放在一台常开的开发机上当 hub：手机、平板和浏览器只连 hub；你的 Mac 等电脑运行 <code>swag node</code> 主动连上来，hub 就能在上面开 agent、看对话、处理确认。不用开端口，也不需要 SSH。</p>
+      <p class="panel-intro">手机和平板可扫码访问工作区。添加电脑后，可在这台电脑上运行任务并查看进度。</p>
 
       <div class="pair-grid">
         <div class="card pair-card">
           <div class="card-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>连接手机或平板</span><button type="button" class="btn ghost small" id="refresh-phone-code" title="生成新的手机配对码和二维码">刷新</button></div>
           <div class="qr-wrap">${pb ? `<img class="qr" alt="配对二维码" src="/api/qr?text=${encodeURIComponent(phoneURL)}">` : ""}</div>
-          <p class="pair-hint">用相机扫一下，在浏览器里打开即可，之后可「添加到主屏幕」。<b>${pb ? left(pb) : ""}</b> 内有效，只能用一次。</p>
+          <p class="pair-hint">扫描二维码，在浏览器中打开。配对链接在 <b>${pb ? left(pb) : ""}</b> 内有效，只能用一次。</p>
           <div class="code"><span>${esc(phoneURL)}</span><button class="icon-btn" data-copy="${esc(phoneURL)}" title="复制"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>
           ${addrSel}
         </div>
 
         <div class="card pair-card">
           <div class="card-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>连接一台电脑</span>${pm ? `<button type="button" class="btn ghost small" id="refresh-node-code" title="生成新的电脑配对码">刷新</button>` : ""}</div>
-          <p class="pair-hint">在那台电脑上装好 herdr、git 和 Go 1.25+，然后运行（从源码编译 Swag，并作为后台服务常驻）：</p>
+          <p class="pair-hint">在目标电脑上准备好 herdr、Git 和 Go 1.25+，然后运行连接命令。Swag 将在后台运行。</p>
           ${pm ? `<div class="code big"><span>${esc(installCmd)}</span><button class="icon-btn" data-copy="${esc(installCmd)}" title="复制"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>
                <p class="pair-hint">已经装了 swag 的话：</p>
                <div class="code"><span>${esc(nodeCmd)}</span><button class="icon-btn" data-copy="${esc(nodeCmd)}" title="复制"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>
@@ -5791,6 +5787,6 @@
     };
     $("#local-app-x").onclick = () => { store.set("local-app-off", true); $("#local-app").hidden = true; };
   }
-  window.SwagChat?.init?.({ api, esc, md, imagesIn, userText, plainLine, sepTime, hhmm, chatEntries, sendSuper, dismissPending, jumpToEntry, bindComposer, toast, getTargetMachine: () => targetNow().machine });
+  window.SwagChat?.init?.({ api, esc, md, imagesIn, userText, plainLine, sepTime, hhmm, chatEntries, activePending, sendSuper, dismissPending, jumpToEntry, bindComposer, toast, getTargetMachine: () => targetNow().machine });
   boot();
 })();

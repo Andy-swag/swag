@@ -271,12 +271,14 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	sp.s.remember(e)
 	sp.PullRemoteRouterMemory(ctx, true)
 	sp.snapshotMemoryHistory(ctx, "post-handover")
+	msg := "Swag 已请求启动新会话，点此翻看交接前的对话"
 	if err := sp.RestartRouter(ctx); err != nil {
 		log.Printf("handover restart: %v", err)
+		msg = "Swag 未能重启，点此翻看交接前的对话"
 	}
 	sp.mu.Lock()
 	sp.handover = nil
 	sp.routerUsage = ctxUsage{}
-	sp.addEntryLocked("event", mainThread, "Swag 换了一个新会话，记忆已交接，点此翻看之前的对话", "h:"+e.ID, "info")
+	sp.addEntryLocked("event", mainThread, msg, "h:"+e.ID, "info")
 	sp.mu.Unlock()
 }

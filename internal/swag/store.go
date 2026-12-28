@@ -13,17 +13,19 @@ import (
 // restarted at any time without losing what the system knows (state).
 
 type Trigger struct {
-	ID      string    `json:"id"`
-	Source  string    `json:"source"` // chat | timer | worker | webhook:<name> | system
-	Thread  string    `json:"thread"`
-	From    string    `json:"from,omitempty"`
-	Text    string    `json:"text"`
-	At      time.Time `json:"at"`
-	Action  string    `json:"action"` // respond | candidate | ignore (fast-path decision)
-	Status  string    `json:"status"` // queued | delivered | ignored
-	Targets []string  `json:"targets,omitempty"`
-	Key     string    `json:"key,omitempty"` // idempotency key
-	Ref     string    `json:"ref,omitempty"` // related object id (worker, timer…)
+	DeliveryID  string    `json:"delivery_id,omitempty"`
+	DeliveredAt time.Time `json:"delivered_at,omitzero"`
+	ID          string    `json:"id"`
+	Source      string    `json:"source"` // chat | timer | worker | webhook:<name> | system
+	Thread      string    `json:"thread"`
+	From        string    `json:"from,omitempty"`
+	Text        string    `json:"text"`
+	At          time.Time `json:"at"`
+	Action      string    `json:"action"` // respond | candidate | ignore (fast-path decision)
+	Status      string    `json:"status"` // queued | confirming | delivered | ignored
+	Targets     []string  `json:"targets,omitempty"`
+	Key         string    `json:"key,omitempty"` // idempotency key
+	Ref         string    `json:"ref,omitempty"` // related object id (worker, timer…)
 }
 
 type Thread struct {
@@ -35,32 +37,36 @@ type Thread struct {
 }
 
 type Worker struct {
-	Name        string    `json:"name"`
-	Kind        string    `json:"kind"`
-	Machine     string    `json:"machine,omitempty"` // "" = the hub's own machine
-	Cwd         string    `json:"cwd"`
-	Task        string    `json:"task"`
-	Thread      string    `json:"thread"`
-	PaneID      string    `json:"pane_id,omitempty"`
-	WorkspaceID string    `json:"workspace_id,omitempty"`
-	CreatedBy   string    `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	Model       string    `json:"model,omitempty"`  // asked for when spawned (empty: the default)
-	Effort      string    `json:"effort,omitempty"` // likewise
-	Role         string `json:"role,omitempty"`
-	AuthProfile  string `json:"auth_profile,omitempty"`
-	FallbackUsed bool   `json:"fallback_used,omitempty"`
+	Name         string    `json:"name"`
+	Kind         string    `json:"kind"`
+	Machine      string    `json:"machine,omitempty"` // "" = the hub's own machine
+	Cwd          string    `json:"cwd"`
+	Task         string    `json:"task"`
+	Thread       string    `json:"thread"`
+	PaneID       string    `json:"pane_id,omitempty"`
+	WorkspaceID  string    `json:"workspace_id,omitempty"`
+	CreatedBy    string    `json:"created_by"`
+	CreatedAt    time.Time `json:"created_at"`
+	Model        string    `json:"model,omitempty"`  // asked for when spawned (empty: the default)
+	Effort       string    `json:"effort,omitempty"` // likewise
+	Role         string    `json:"role,omitempty"`
+	AuthProfile  string    `json:"auth_profile,omitempty"`
+	FallbackUsed bool      `json:"fallback_used,omitempty"`
 	// Run is the model and effort it was launched with, settings' defaults
 	// applied; "" is the agent's own default. Nil for workers from before.
-	Run        *[2]string `json:"run,omitempty"`
-	Status     string     `json:"status"` // starting | working | idle | done | blocked | unknown | gone | failed
-	Note       string     `json:"note,omitempty"`
-	LastReport string     `json:"last_report,omitempty"`
-	ReportAt   time.Time  `json:"report_at,omitempty"`
-	IdleSince  time.Time  `json:"idle_since,omitempty"`
-	Ended      bool       `json:"ended,omitempty"`
-	EndedAt    time.Time  `json:"ended_at,omitempty"`
-	OneShot    bool       `json:"oneshot,omitempty"`
+	Run            *[2]string `json:"run,omitempty"`
+	Status         string     `json:"status"` // starting | working | idle | done | blocked | unknown | gone | failed
+	Note           string     `json:"note,omitempty"`
+	LastReport     string     `json:"last_report,omitempty"`
+	ReportAt       time.Time  `json:"report_at,omitempty"`
+	IdleSince      time.Time  `json:"idle_since,omitempty"`
+	Ended          bool       `json:"ended,omitempty"`
+	EndedAt        time.Time  `json:"ended_at,omitempty"`
+	OneShot        bool       `json:"oneshot,omitempty"`
+	BriefID        string     `json:"brief_id,omitempty"` // the first assignment, persisted with this instance
+	launching      bool
+	hibernating    bool
+	hibernateTimer *time.Timer
 	// Session is its agent's conversation id, kept after it stops so a later
 	// `spawn --resume` can carry on where it left off.
 	Session string `json:"session,omitempty"`
@@ -68,13 +74,20 @@ type Worker struct {
 
 // Entry is one line of the human-facing super-agent conversation.
 type Entry struct {
-	ID     string    `json:"id"`
-	Role   string    `json:"role"` // user | swag | event
-	Thread string    `json:"thread"`
-	Text   string    `json:"text"`
-	At     time.Time `json:"at"`
-	Ref    string    `json:"ref,omitempty"`
-	Tone   string    `json:"tone,omitempty"` // event flavour: spawn | done | blocked | info | error
+	Approval      bool      `json:"approval,omitempty"`
+	NoDelegate    bool      `json:"no_delegate,omitempty"`
+	LarkMessageID string    `json:"lark_message_id,omitempty"`
+	LarkMachine   string    `json:"lark_machine,omitempty"`
+	LarkOwner     string    `json:"lark_owner,omitempty"`
+	External      bool      `json:"external,omitempty"`
+	RequestID     string    `json:"request_id,omitempty"`
+	ID            string    `json:"id"`
+	Role          string    `json:"role"` // user | swag | event
+	Thread        string    `json:"thread"`
+	Text          string    `json:"text"`
+	At            time.Time `json:"at"`
+	Ref           string    `json:"ref,omitempty"`
+	Tone          string    `json:"tone,omitempty"` // event flavour: spawn | done | blocked | info | error
 	// What a reply is about, when Swag said (swag reply --re): copied at
 	// the time, so it still reads right after the original is trimmed away.
 	Re *Quote `json:"re,omitempty"`
@@ -113,20 +126,20 @@ type Quote struct {
 }
 
 type Timer struct {
-	ID      string     `json:"id"`
-	Spec    string     `json:"spec"` // "in 30m" | "every 2h" | "daily 09:00" | "weekdays 09:00" | "weekly mon,thu 09:00" | "at 2026-11-18 09:00"
-	Thread  string     `json:"thread"`
-	Target  string     `json:"target,omitempty"`  // worker name; empty = router
-	Machine string     `json:"machine,omitempty"` // optional target machine name/id
-	Group   string     `json:"group,omitempty"`   // optional target dispatch group (e.g. compute, local, hub)
-	Role    string     `json:"role,omitempty"`    // optional role profile (e.g. infra-worker, ops-auditor)
+	ID       string     `json:"id"`
+	Spec     string     `json:"spec"` // "in 30m" | "every 2h" | "daily 09:00" | "weekdays 09:00" | "weekly mon,thu 09:00" | "at 2026-11-18 09:00"
+	Thread   string     `json:"thread"`
+	Target   string     `json:"target,omitempty"`  // worker name; empty = router
+	Machine  string     `json:"machine,omitempty"` // optional target machine name/id
+	Group    string     `json:"group,omitempty"`   // optional target dispatch group (e.g. compute, local, hub)
+	Role     string     `json:"role,omitempty"`    // optional role profile (e.g. infra-worker, ops-auditor)
 	Text     string     `json:"text"`
 	CheckCmd string     `json:"check_cmd,omitempty"` // optional local Hub pre-filter: exit 0 + empty stdout skips waking router
 	NextRun  time.Time  `json:"next_run"`
-	LastRun *time.Time `json:"last_run,omitempty"`
-	Runs    []TimerRun `json:"runs,omitempty"`
-	Enabled bool       `json:"enabled"`
-	Owner   string     `json:"owner,omitempty"`
+	LastRun  *time.Time `json:"last_run,omitempty"`
+	Runs     []TimerRun `json:"runs,omitempty"`
+	Enabled  bool       `json:"enabled"`
+	Owner    string     `json:"owner,omitempty"`
 }
 
 // MachinePolicy controls whether a connected machine joins the dispatch pool,
@@ -196,8 +209,8 @@ type Settings struct {
 	// RouterMachine: "" = hub; or node name/id (auto-falls back to hub if offline).
 	RouterMachine       string         `json:"router_machine,omitempty"`
 	EngineMaxConcurrent map[string]int `json:"engine_max_concurrent,omitempty"`
-	RouterAuthProfile string `json:"router_auth_profile,omitempty"`
-	WorkerAuthProfile string `json:"worker_auth_profile,omitempty"`
+	RouterAuthProfile   string         `json:"router_auth_profile,omitempty"`
+	WorkerAuthProfile   string         `json:"worker_auth_profile,omitempty"`
 	// DreamMachine: "" = hub; or node name/id (e.g. gpu-node-1) where Dream runs.
 	DreamMachine     string `json:"dream_machine,omitempty"`
 	DreamKind        string `json:"dream_kind,omitempty"`
@@ -291,17 +304,21 @@ func (s *Settings) ensureDefaults() {
 }
 
 type State struct {
-	Seq       int                `json:"seq"`
-	Triggers  []*Trigger         `json:"triggers"`
-	Threads   map[string]*Thread `json:"threads"`
-	Workers   map[string]*Worker `json:"workers"`
-	Entries   []*Entry           `json:"entries"`
-	Dismissed  map[string]bool    `json:"dismissed,omitempty"`
-	Pinned     []string           `json:"pinned,omitempty"`
-	ReadCursor string             `json:"read_cursor,omitempty"`
-	Timers    []*Timer           `json:"timers"`
-	Policies  []Policy           `json:"policies"`
-	Settings  Settings           `json:"settings"`
+	workerDeliveries map[string]*workerDelivery
+
+	routerHealth routerHealth
+	olderPending []*Entry
+	Seq          int                `json:"seq"`
+	Triggers     []*Trigger         `json:"triggers"`
+	Threads      map[string]*Thread `json:"threads"`
+	Workers      map[string]*Worker `json:"workers"`
+	Entries      []*Entry           `json:"entries"`
+	Dismissed    map[string]bool    `json:"dismissed,omitempty"`
+	Pinned       []string           `json:"pinned,omitempty"`
+	ReadCursor   string             `json:"read_cursor,omitempty"`
+	Timers       []*Timer           `json:"timers"`
+	Policies     []Policy           `json:"policies"`
+	Settings     Settings           `json:"settings"`
 }
 
 func defaultState(home string) *State {
@@ -334,12 +351,18 @@ func (st *State) nextID(prefix string) string {
 const maxPinned = 200
 
 func (st *State) trim() {
-	const keepTriggers, keepEntries = 600, 600
-	if n := len(st.Triggers); n > keepTriggers {
-		st.Triggers = append([]*Trigger(nil), st.Triggers[n-keepTriggers:]...)
+	if n := len(st.Triggers) - historyWindow; n > 0 {
+		keep := make([]*Trigger, 0, historyWindow)
+		for i, t := range st.Triggers {
+			if i >= n || t.Status == "queued" || t.Status == "confirming" {
+				keep = append(keep, t)
+			}
+		}
+		st.Triggers = keep
 	}
-	if n := len(st.Entries); n > keepEntries {
-		st.Entries = append([]*Entry(nil), st.Entries[n-keepEntries:]...)
+	if n := len(st.Entries) - historyWindow; n > 0 {
+		st.olderPending = st.openCards(st.Entries[:n], time.Now())
+		st.Entries = append([]*Entry(nil), st.Entries[n:]...)
 	}
 	if n := len(st.Pinned); n > maxPinned {
 		st.Pinned = append([]string(nil), st.Pinned[n-maxPinned:]...)
@@ -349,26 +372,7 @@ func (st *State) trim() {
 			th.Triggers = append([]string(nil), th.Triggers[n-60:]...)
 		}
 	}
-	const keepDismissed = 1000
-	if len(st.Dismissed) > keepDismissed {
-		ids := make([]string, 0, len(st.Dismissed))
-		for id := range st.Dismissed {
-			ids = append(ids, id)
-		}
-		// Keep the highest entry numbers so recent dismissals never fall out.
-		for i := 0; i < len(ids)-1; i++ {
-			for j := i + 1; j < len(ids); j++ {
-				if idNum(ids[i]) > idNum(ids[j]) {
-					ids[i], ids[j] = ids[j], ids[i]
-				}
-			}
-		}
-		keep := make(map[string]bool, keepDismissed)
-		for _, id := range ids[len(ids)-keepDismissed:] {
-			keep[id] = true
-		}
-		st.Dismissed = keep
-	}
+
 }
 
 func (st *State) trigger(id string) *Trigger {
@@ -381,7 +385,7 @@ func (st *State) trigger(id string) *Trigger {
 }
 
 func (st *State) policyFor(source string) Policy {
-	if source == "chat" || source == "worker" || source == "timer" || source == "system" || source == "router" || strings.HasPrefix(source, "peer:") {
+	if strings.HasPrefix(source, "external:") || source == "chat" || source == "worker" || source == "timer" || source == "system" || source == "router" || strings.HasPrefix(source, "peer:") {
 		return Policy{Source: source, Action: "respond"}
 	}
 	var wildcard *Policy

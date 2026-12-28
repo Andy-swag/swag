@@ -78,10 +78,6 @@ func larkLookup() (bin, openID, who, problem string) {
 	return bin, st.Identities.User.OpenID, st.Identities.User.UserName, ""
 }
 
-// larkJumpURL adds Feishu's official external-browser query parameters before
-// any #fragment so both mobile (iOS/Android) and desktop Feishu open Swag in
-// the system default browser (reusing the 1-year login cookie) instead of
-// Feishu's ephemeral built-in WebView.
 const larkDelegateReplyText = "你结合上下文自行拍板并执行即可"
 
 // larkAllowDelegate matches the Web UI's "你决定" delegate button for 2+ option
@@ -100,6 +96,10 @@ func larkAllowDelegate(opts []string) bool {
 	return true
 }
 
+// larkJumpURL adds Feishu's official external-browser query parameters before
+// any #fragment so both mobile (iOS/Android) and desktop Feishu open Swag in
+// the system default browser (reusing the 1-year login cookie) instead of
+// Feishu's ephemeral built-in WebView.
 func larkJumpURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -210,6 +210,8 @@ func larkSend(ns []notice, link string) error {
 	if problem != "" {
 		return errors.New(problem)
 	}
+	owner := hashToken(openID)
+	ns = matchingLarkNotices(ns, func(n notice) bool { return n.larkOwner == "" || n.larkOwner == owner })
 	jumpLink := larkJumpURL(link)
 	send := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -226,7 +228,10 @@ func larkSend(ns []notice, link string) error {
 		out, err := send("--msg-type", "interactive", "--content", cardJSON)
 		if err != nil && isLarkTokenInvalidErr(err) {
 			if nb, no, _, np := lark.get(true); np == "" {
-				bin, openID = nb, no
+				if no != openID {
+					return errors.New("lark account changed during delivery")
+				}
+				bin = nb
 				out, err = send("--msg-type", "interactive", "--content", cardJSON)
 			}
 		}
@@ -405,7 +410,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 					"behaviors": []any{behav},
 				})
 			}
-			if useCB && larkAllowDelegate(n.options) {
+			if useCB && allowedDelegation(&Entry{Role: "swag", Text: n.text, Options: n.options, Approval: n.approval}) {
 				val := map[string]string{
 					"re":      n.entryID,
 					"opt":     larkDelegateReplyText,
@@ -421,7 +426,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 				})
 			}
 		}
-		if larkCallbackActive.Load() && n.needsYou() {
+		if larkCallbackActive.Load() && n.needsYou() && !n.approval {
 			reTag := n.entryID
 			if reTag == "" {
 				reTag = "free"
@@ -528,10 +533,7 @@ func cardSummary(ns []notice) string {
 	return pick.label()
 }
 
-var quickReplyDone = struct {
-	sync.Mutex
-	seen map[string]time.Time
-}{seen: map[string]time.Time{}}
+var errLarkCardUnavailable = errors.New("card is no longer open")
 
 func quickReplySig(secret, reID, opt string, exp int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -567,20 +569,19 @@ func (s *Server) superQuickReply(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:-apple-system,sans-serif;padding:36px 20px;text-align:center;color:#111"><h2>链接已失效或签名错误</h2><p style="color:#666">请直接打开 Swag 回复。</p></body>`))
 		return
 	}
-	key := reID + "\n" + opt + "\n" + strconv.FormatInt(exp, 10)
-	quickReplyDone.Lock()
-	_, dup := quickReplyDone.seen[key]
-	if !dup {
-		quickReplyDone.seen[key] = time.Now()
-		for k, ts := range quickReplyDone.seen {
-			if time.Since(ts) > 72*time.Hour {
-				delete(quickReplyDone.seen, k)
+	dup := false
+	if s.sup != nil {
+		dup, err = s.applyQuickReply(reID, opt)
+		if err != nil {
+			if errors.Is(err, errLarkCardUnavailable) {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><h2>这张卡片已处理或已失效</h2><p>本次操作未提交，请返回 Swag 查看最新状态。</p>`))
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><h2>未能保存回复，请稍后重试</h2>`))
 			}
+			return
 		}
-	}
-	quickReplyDone.Unlock()
-	if !dup && s.sup != nil {
-		s.applyQuickReply(reID, opt)
 	}
 	statusTitle := "已发送给 Swag"
 	if dup {
@@ -589,18 +590,70 @@ func (s *Server) superQuickReply(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:440px;margin:48px auto;padding:0 20px;text-align:center;color:#111"><div style="font-size:40px;margin-bottom:10px">✅</div><h2 style="margin:0 0 8px">` + statusTitle + `</h2><p style="background:#f4f4f5;padding:12px 14px;border-radius:10px;font-weight:600;margin:14px 0">` + html.EscapeString(opt) + `</p><p style="color:#666;font-size:13px">Swag 已收到并继续推进，可直接关闭本页。</p><a href="/#/swag" style="display:inline-block;margin-top:10px;padding:9px 18px;border-radius:8px;background:#111;color:#fff;text-decoration:none;font-size:13px">打开 Swag 查看进展</a></body>`))
 }
 
-func (s *Server) applyQuickReply(reID, opt string) {
+func (s *Server) applyQuickReply(reID, opt string) (bool, error) {
+	return s.acceptLarkReply(reID, opt, true)
+}
+
+func (s *Server) acceptLarkReply(reID, opt string, button bool) (bool, error) {
 	if s == nil || s.sup == nil || strings.TrimSpace(opt) == "" {
-		return
+		return false, errLarkCardUnavailable
 	}
 	sp := s.sup
 	sp.mu.Lock()
+	defer sp.mu.Unlock()
 	re := sp.deckQuoteLocked(reID)
-	e := sp.addEntryReLocked("user", mainThread, opt, "", "", re)
-	text := opt
+	var requestID string
+	var grant *approvalToken
 	if re != nil {
-		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text + sp.handleApprovalPickLocked(re, opt)
+		requestID = "lark:reply:" + hashToken(strconv.FormatBool(button)+"\n"+reID+"\n"+opt)
+		if sp.dupRecentUserSayLocked(opt, re, "", requestID) != nil {
+			return true, sp.flushLocked()
+		}
+		// The URL can outlive an approval. A new choice must still be
+		// pending on the Hub, regardless of the card cached on the node.
+		if !sp.pendingIDsLocked()[reID] {
+			return false, errLarkCardUnavailable
+		}
+		grant = sp.ensureApprovalsLocked().byEnt[reID]
+	} else if reID != "" && button {
+		return false, errLarkCardUnavailable
 	}
+	var text string
+	if !button && grant != nil {
+		if err := sp.revokeApprovalLocked(reID); err != nil {
+			return false, err
+		}
+		text = sp.quotedContextLocked(re, opt, "")
+	} else {
+		text = sp.quotedReplyTextLocked(re, opt)
+		if grant != nil && opt == grant.ApproveOption && grant.Status != "active" {
+			return false, errLarkCardUnavailable
+		}
+	}
+	e := sp.addEntryReLocked("user", mainThread, opt, "", "", re)
+	e.RequestID = requestID
 	sp.ingestLocked("chat", mainThread, "you", text, "", "", e.ID)
-	sp.mu.Unlock()
+	return false, sp.flushLocked()
+}
+
+func (s *Server) superLarkTest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if strings.TrimSpace(body.Text) == "" {
+		body.Text = "Swag 飞书通知测试：连接正常 ✅"
+	}
+	link := ""
+	s.sup.mu.Lock()
+	seenURL := s.sup.seenURL
+	s.sup.mu.Unlock()
+	if u := s.externalWebBaseURL(seenURL); u != "" {
+		link = larkJumpURL(strings.TrimRight(u, "/") + "/#/swag")
+	}
+	if err := s.larkNotify(r.Context(), []notice{{tone: "info", text: body.Text}}, link); err != nil {
+		writeJSON(w, 502, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }

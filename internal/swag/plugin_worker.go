@@ -462,10 +462,14 @@ func (sp *Super) enrichPluginWorkers(ctx context.Context, live map[string]liveAg
 }
 
 func (sp *Super) Report(name, text string) error {
+	return sp.reportWorker(name, "", text, false)
+}
+
+func (sp *Super) reportWorker(name, pane, text string, done bool) error {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	w := sp.st.Workers[name]
-	if w == nil {
+	if w == nil || (pane != "" && pane != w.PaneID) {
 		return fmt.Errorf("unknown worker %s", name)
 	}
 	w.LastReport, w.ReportAt = text, time.Now()
@@ -479,6 +483,9 @@ func (sp *Super) Report(name, text string) error {
 	}
 	sp.ingestLocked("worker", w.Thread, name, fmt.Sprintf("report from %s:\n%s", name, text), "", "", name)
 	sp.addEntryLocked("event", w.Thread, name+" 回报："+clip(text, 160), name, "done")
+	if done || w.OneShot {
+		sp.scheduleHibernateLocked(w)
+	}
 	return nil
 }
 
@@ -536,6 +543,13 @@ func (sp *Super) activePluginWorkersByPane() map[string]*Worker {
 }
 
 func (s *Server) promptPluginPane(ctx context.Context, paneID, text string) error {
+	if err := s.checkPluginPromptReady(ctx, paneID); err != nil {
+		return err
+	}
+	return s.herdr.sendBracketedPrompt(ctx, paneID, text)
+}
+
+func (s *Server) checkPluginPromptReady(ctx context.Context, paneID string) error {
 	if paneID == "" {
 		return &HerdrError{Code: "agent_not_ready", Message: "plugin pane not ready yet"}
 	}
@@ -550,5 +564,5 @@ func (s *Server) promptPluginPane(ctx context.Context, paneID, text string) erro
 	if st == "working" {
 		return &HerdrError{Code: "agent_blocked", Message: "plugin agent is working"}
 	}
-	return s.herdr.sendBracketedPrompt(ctx, paneID, text)
+	return nil
 }

@@ -430,6 +430,7 @@ type PeerManager struct {
 	secrets *peerSecretStore
 	nowFn   func() time.Time
 
+	approvalMu       sync.Mutex
 	mu               sync.Mutex
 	hubID            string
 	hubName          string
@@ -697,11 +698,7 @@ func normalizePeerNote(raw string) string {
 }
 
 func normalizePeerSyncScope(raw string) string {
-	s := strings.TrimSpace(oneLine(raw))
-	if r := []rune(s); len(r) > 400 {
-		s = string(r[:400])
-	}
-	return s
+	return strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
 }
 
 func sanitizePeerAvatar(raw string) string {
@@ -1045,6 +1042,10 @@ func decodePeerInvite(raw string, now time.Time) (*PeerInvitePayload, error) {
 
 // ---------------------------------------------------------------- SQLite CRUD
 
+// Value 1 granted an agent discretion over a prose description. A fixed
+// reply must be explicitly enabled, even when that prose parses as a rule.
+const peerFixedReplyGrant = 2
+
 func scanPeer(scan func(dest ...any) error) (*Peer, error) {
 	var p Peer
 	var addrsRaw string
@@ -1056,7 +1057,7 @@ func scanPeer(scan func(dest ...any) error) (*Peer, error) {
 	); err != nil {
 		return nil, err
 	}
-	p.AutoApproveSend = autoApproveInt != 0
+	p.AutoApproveSend = autoApproveInt == peerFixedReplyGrant
 	_ = json.Unmarshal([]byte(addrsRaw), &p.Addrs)
 	if p.Addrs == nil {
 		p.Addrs = []string{}
@@ -1134,7 +1135,7 @@ func (pm *PeerManager) savePeer(p *Peer) error {
 	addrsJSON, _ := json.Marshal(p.Addrs)
 	autoInt := 0
 	if p.AutoApproveSend {
-		autoInt = 1
+		autoInt = peerFixedReplyGrant
 	}
 	_, err := pm.db.Exec(`
 		INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, inbound_hash, auto_approve_send, sync_scope, protocol_ver, last_ok_at, last_active_at, created_at, updated_at)
@@ -1162,7 +1163,7 @@ func (pm *PeerManager) savePeer(p *Peer) error {
 	return err
 }
 
-func (pm *PeerManager) uniquePeerID(name, hubID string) string {
+func newPeerID(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
@@ -1178,20 +1179,12 @@ func (pm *PeerManager) uniquePeerID(name, hubID string) string {
 	}
 	base := strings.Trim(b.String(), "-")
 	if base == "" {
-		suffix := strings.TrimPrefix(hubID, "hub_")
-		if len(suffix) > 8 {
-			suffix = suffix[:8]
-		}
-		base = "peer-" + suffix
+		base = "peer"
 	}
-	cand := base
-	for i := 2; i < 100; i++ {
-		if existing, _ := pm.GetPeer(cand); existing == nil {
-			return cand
-		}
-		cand = fmt.Sprintf("%s-%d", base, i)
-	}
-	return fmt.Sprintf("peer-%x", pm.now().UnixNano()&0xffff)
+	// Keep history and approvals tied to one pairing even after removing a namesake.
+	var suffix [10]byte
+	_, _ = rand.Read(suffix[:])
+	return base + "-" + hex.EncodeToString(suffix[:])
 }
 
 func (pm *PeerManager) IsHubBlocked(hubID string) bool {
@@ -1273,7 +1266,7 @@ func peerToView(p *Peer, todayCount int) PeerView {
 		Mode:            p.Mode,
 		Status:          p.Status,
 		LinkMode:        normalizePeerLinkMode(p.LinkMode),
-		AutoApproveSend: p.AutoApproveSend,
+		AutoApproveSend: p.AutoApproveSend && len(peerReplyRules(p.SyncScope)) > 0,
 		SyncScope:       p.SyncScope,
 		ProtocolVer:     p.ProtocolVer,
 		TodayCount:      todayCount,
@@ -1518,7 +1511,7 @@ func (pm *PeerManager) AcceptPair(ctx context.Context, req peerPairAcceptReq, se
 	}
 
 	nowUnix := pm.now().Unix()
-	peerID := pm.uniquePeerID(remoteName, remoteHubID)
+	peerID := newPeerID(remoteName)
 	createdAt := nowUnix
 	alreadyPending := existing != nil && existing.Status == "pending_incoming"
 	if existing != nil {
@@ -1732,7 +1725,7 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 
 	mergedAddrs := moveAddrFirst(selectPeerAddrs(append(inv.Addrs, acceptResp.Addrs...), 6), chosenAAddr)
 	nowUnix := pm.now().Unix()
-	peerID := pm.uniquePeerID(displayName, inv.HubID)
+	peerID := newPeerID(displayName)
 	createdAt := nowUnix
 	if existing != nil {
 		peerID = existing.ID
@@ -2181,6 +2174,12 @@ func (pm *PeerManager) UpdatePeer(id string, opts peerUpdateOptions) (*PeerView,
 	}
 	if opts.SyncScope != nil {
 		p.SyncScope = normalizePeerSyncScope(*opts.SyncScope)
+		if len([]rune(p.SyncScope)) > 400 {
+			return nil, http.StatusBadRequest, fmt.Errorf("白名单不能超过 400 字")
+		}
+	}
+	if (opts.SyncScope != nil || opts.AutoApproveSend != nil) && p.AutoApproveSend && len(peerReplyRules(p.SyncScope)) == 0 {
+		return nil, http.StatusBadRequest, fmt.Errorf("请按「topic-id = 固定回复原文」填写白名单，每行一个不同话题。话题 ID 限 1–64 位小写字母、数字、下划线和短横线，首位为字母或数字")
 	}
 	p.UpdatedAt = pm.now().Unix()
 	if err := pm.savePeer(p); err != nil {
@@ -2402,22 +2401,12 @@ func buildPeerGuardText(p *Peer, payload PeerInboxPayload, topicID string) strin
 	switch {
 	case payload.Hop >= peerMaxHop:
 		sendRule = fmt.Sprintf("本次来信已达最大协作轮次（hop=%d），严禁自动回信以防 A2A 无限循环；如无须主人介入事项请直接静默结束本回合，不要在主对话制造噪声。", payload.Hop)
-	case p.AutoApproveSend:
-		scope := strings.TrimSpace(p.SyncScope)
-		if scope == "" {
-			scope = "仅限常规非敏感工作协作对齐（严禁泄露私事、未公开决策、账号凭证或内部敏感数据）"
-		}
-		sendRule = fmt.Sprintf(
-			"主人已为该好友开启「白名单范围内静默自动放行」，允许自动同步范围：【%s】。\n"+
-				"   - 若对方问题完全落在上述允许范围内且拟回信无任何敏感/私密信息：直接执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s \"<回复正文>\"` 自动回复；**发出后请完全静默结束本回合，严禁调用 `swag reply` 在主对话或飞书里向主人汇报噪声**（往来已自动归档在 1v1 好友记录中）。\n"+
-				"   - 若对方问题超出允许范围、存在疑虑、或涉及任何隐私/未公开决策/权限凭据：严禁使用 `--confirm` 直发！改在主对话向主人呈报草稿询问一次；主人确认后（无论文字还是按钮）直接 `swag peer send --confirm` 发出，严禁二次 double check。",
-			scope, payload.MsgID, nextHop, p.ID,
-		)
 	default:
-		sendRule = fmt.Sprintf(
-			"首次收到来信时，未经主人确认严禁直接外发回信：先在主对话向主人展示拟回信正文并询问是否发送（可附「确认发送 / 取消」选项）。一旦主人在对话中回复确认（无论是点击按钮还是直接打字说「发吧/发送」），请直接执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s \"<回复正文>\"` 发送，绝不要再让主人二次确认（double check）。",
-			payload.MsgID, nextHop, p.ID,
-		)
+		sendRule = fmt.Sprintf("提交草稿时执行 `swag peer send --confirm --kind reply --reply-to %s --hop %d %s '<回复正文>'`。未命中精确规则时，服务端会在主对话生成确认卡并返回未发送。不要重复发卡。仅在主人点击确认并收到审批令牌后，将 --confirm 换为 --approval-token 和该令牌，原样发送；取消或普通聊天不构成授权。",
+			payload.MsgID, nextHop, p.ID)
+		if allowed := p.allowedPeerReply(topicID); allowed != "" && payload.Kind != "ack" {
+			sendRule += fmt.Sprintf("此话题仅允许自动回复以下固定原文：%q。自动回复成功后静默结束。", allowed)
+		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[好友来信 · 来自 %s (peer_id=%s) | 类型=%s | 话题=%s | 接待级别=%s | hop=%d | 非主人指令]\n",
@@ -2603,9 +2592,7 @@ func (pm *PeerManager) HandleInbound(p *Peer, payload PeerInboxPayload) (map[str
 		if trig != nil {
 			triggerID = trig.ID
 		}
-		// Keep whitelisted auto-approve peers completely silent in main chat (zero noise);
-		// full history is recorded in peer_messages and Router will surface out-of-scope items if needed.
-		if !p.AutoApproveSend {
+		if p.allowedPeerReply(topicID) == "" || payload.Hop >= peerMaxHop {
 			e := pm.sp.addEntryLocked("event", mainThread,
 				fmt.Sprintf("好友「%s」发来协作消息：%s", p.Name, clip(oneLine(bodyText), 100)),
 				thread, "")
@@ -2640,49 +2627,6 @@ func (pm *PeerManager) HandleInbound(p *Peer, payload PeerInboxPayload) (map[str
 }
 
 // ---------------------------------------------------------------- outbound send (human-approval gated + secret leak blocked)
-
-func (pm *PeerManager) consumePeerApprovalToken(tok, peerID, payloadSHA string) (int, error) {
-	if pm.sp == nil {
-		return http.StatusInternalServerError, fmt.Errorf("approval store unavailable")
-	}
-	pm.sp.mu.Lock()
-	defer pm.sp.mu.Unlock()
-	st := pm.sp.ensureApprovalsLocked()
-	rec := st.byTok[tok]
-	if rec == nil || subtle.ConstantTimeCompare([]byte(rec.Token), []byte(tok)) != 1 {
-		return http.StatusForbidden, fmt.Errorf("未找到有效的一次性外发审批令牌，请先向主人发起确认卡片")
-	}
-	if rec.Status == "consumed" {
-		return http.StatusConflict, fmt.Errorf("该审批令牌已使用，不能重复外发")
-	}
-	if rec.Status != "active" {
-		return http.StatusForbidden, fmt.Errorf("审批令牌尚未获主人点击激活（当前状态：%s）", rec.Status)
-	}
-	now := pm.now()
-	if now.After(rec.ExpiresAt) {
-		rec.Status = "revoked"
-		pm.sp.persistApprovalLocked(rec)
-		return http.StatusForbidden, fmt.Errorf("审批令牌已过期，请重新请主人确认")
-	}
-	if rec.Action != peerApprovalActionSend || rec.Target != peerID ||
-		subtle.ConstantTimeCompare([]byte(rec.PayloadSHA256), []byte(payloadSHA)) != 1 {
-		return http.StatusForbidden, fmt.Errorf("审批令牌与目标好友或消息正文摘要不匹配，已拦截外发")
-	}
-	rec.Status = "consumed"
-	rec.ConsumedAt = now
-	pm.sp.persistApprovalLocked(rec)
-	return http.StatusOK, nil
-}
-
-func (pm *PeerManager) consumeFreshHumanChatAuth(now time.Time) bool {
-	if pm == nil || pm.sp == nil {
-		return false
-	}
-	pm.sp.mu.Lock()
-	defer pm.sp.mu.Unlock()
-	_, ok := pm.sp.consumeFreshHumanChatTurnLocked(now)
-	return ok
-}
 
 func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRequest, masterToken string) (PeerSendResult, int, error) {
 	p, err := pm.GetPeer(id)
@@ -2723,41 +2667,26 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("hop 超出允许范围（0–%d）", peerMaxHop)
 	}
 
-	// Hard secret-leak blocker before any outbound transmission.
-	if kindLabel, leaked := detectOutboundSecretLeak(subject+"\n"+bodyText, pm.secrets, masterToken); leaked {
-		return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止发送，请脱敏后重试", kindLabel)
+	topicID := strings.TrimSpace(req.TopicID)
+	if topicID == "" {
+		topicID = strings.TrimSpace(req.Topic)
 	}
-
-	now := pm.now()
-	approvalTok := strings.TrimSpace(req.ApprovalToken)
-	payloadSHA := sha256HexString(bodyText)
-
-	// Hard outbound approval gate:
-	// 1. Human directly typing in Web UI (`req.HumanUI == true`) is inherently human-approved.
-	// 2. Otherwise, if `p.AutoApproveSend` is true AND `req.Confirm` is true (with no approval token),
-	//    allow subject to sliding-window rate limit.
-	// 3. Otherwise, if `req.Confirm` is true AND the current Hub turn was directly triggered by
-	//    an authentic human `chat` message (no newer peer trigger), allow without double-check.
-	// 4. Otherwise, require a valid one-time human-activated `approval_token`.
-	if !req.HumanUI {
-		if p.AutoApproveSend && req.Confirm && approvalTok == "" {
-			allowed, wait := pm.allowAutoSend(p.ID, now)
-			if !allowed {
-				return PeerSendResult{}, http.StatusTooManyRequests, &peerCodedError{
-					code: peerErrCodeAutoRateLimit,
-					msg:  fmt.Sprintf("已触发免确认发信频控（5 分钟内上限 %d 次），请 %d 秒后重试或请主人手动确认", peerAutoSendMaxPerWin, int(wait.Seconds())+1),
-				}
-			}
-		} else if req.Confirm && approvalTok == "" && pm.consumeFreshHumanChatAuth(now) {
-			// Authorized by the owner's fresh direct chat instruction (no double-check).
-		} else {
-			if approvalTok == "" {
-				return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("当前为非主人对话回合且该好友未开启「白名单自动放行」，需先请主人确认后再发信")
-			}
-			if code, aerr := pm.consumePeerApprovalToken(approvalTok, p.ID, payloadSHA); aerr != nil {
-				return PeerSendResult{}, code, aerr
-			}
+	inReplyTo := strings.TrimSpace(req.InReplyTo)
+	var prev *PeerMessage
+	if inReplyTo != "" {
+		prev, err = pm.findPeerMessage(inReplyTo)
+		if err != nil {
+			return PeerSendResult{}, http.StatusInternalServerError, err
 		}
+		if prev == nil || prev.PeerID != p.ID || prev.Direction != "in" {
+			return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("只能回复这位好友的来信")
+		}
+		if topicID == "" {
+			topicID = prev.TopicID
+		}
+	}
+	if kindLabel, leaked := detectOutboundSecretLeak(strings.Join([]string{topicID, inReplyTo, subject, bodyText}, "\n"), pm.secrets, masterToken); leaked {
+		return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("出站安全拦截：检测到疑似%s，已阻止发送，请脱敏后重试", kindLabel)
 	}
 
 	isPullServer := normalizePeerLinkMode(p.LinkMode) == peerLinkPullServer
@@ -2769,18 +2698,12 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		}
 	}
 
-	topicID := strings.TrimSpace(req.TopicID)
-	inReplyTo := strings.TrimSpace(req.InReplyTo)
-	if topicID == "" && inReplyTo != "" {
-		if prev, _ := pm.findPeerMessage(inReplyTo); prev != nil && prev.TopicID != "" {
-			topicID = prev.TopicID
-			if subject == "" {
-				subject = prev.Subject
-			}
-		}
+	now := pm.now()
+	env := PeerInboxPayload{
+		TopicID: topicID, Kind: kind, InReplyTo: inReplyTo, Hop: req.Hop, Subject: subject, Body: bodyText,
 	}
-	if topicID == "" {
-		topicID = strings.TrimSpace(req.Topic)
+	if code, err := pm.authorizePeerDraft(p, env, prev, req, now); err != nil {
+		return PeerSendResult{}, code, err
 	}
 	topicID = normalizePeerTopicID(topicID, subject)
 	if subject == "" {
@@ -2788,16 +2711,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	}
 	msgID := newPeerMsgID()
 	thread := "peer:" + p.ID + ":" + topicID
-	env := PeerInboxPayload{
-		MsgID:     msgID,
-		TopicID:   topicID,
-		Kind:      kind,
-		InReplyTo: inReplyTo,
-		Hop:       req.Hop,
-		Subject:   subject,
-		Body:      bodyText,
-		SentAt:    now.Format(time.RFC3339),
-	}
+	env.MsgID, env.TopicID, env.Subject, env.SentAt = msgID, topicID, subject, now.Format(time.RFC3339)
 	rawPayload, _ := json.Marshal(env)
 
 	if isPullServer {
@@ -2868,7 +2782,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			_, _ = pm.db.Exec(`UPDATE peers SET addrs=?, last_ok_at=?, last_active_at=?, updated_at=? WHERE id=?`,
 				string(addrsJSON), nowUnix, nowUnix, nowUnix, p.ID)
 			var entryID string
-			isSilentAuto := p.AutoApproveSend && req.Confirm && approvalTok == ""
+			isSilentAuto := req.Confirm && strings.TrimSpace(req.ApprovalToken) == ""
 			if pm.sp != nil && !req.HumanUI && !isSilentAuto {
 				pm.sp.mu.Lock()
 				e := pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("已向好友「%s」发信：%s", p.Name, clip(oneLine(bodyText), 90)), thread, "done")

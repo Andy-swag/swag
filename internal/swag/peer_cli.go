@@ -37,7 +37,7 @@ func cliPeer(args []string) error {
 		for _, p := range res.Peers {
 			autoTag := "需确认"
 			if p.AutoApproveSend {
-				autoTag = "免确认"
+				autoTag = "仅匹配话题及固定回复免确认"
 			}
 			fmt.Printf("  %-18s %-16s status=%-16s mode=%-7s link=%-11s %s\n",
 				p.ID, p.Name, p.Status, p.Mode, p.LinkMode, autoTag)
@@ -149,13 +149,13 @@ func cliPeer(args []string) error {
 		subject := fs.String("subject", "", "short subject")
 		replyTo := fs.String("reply-to", "", "in_reply_to msg_id")
 		hop := fs.Int("hop", 0, "hop count (0-2)")
-		confirm := fs.Bool("confirm", false, "confirm send (only works when human enabled auto_approve_send)")
+		confirm := fs.Bool("confirm", false, "submit a draft for approval, or send an exact pre-approved reply")
 		approvalTok := fs.String("approval-token", "", "one-time human approval token from Swag chat")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if fs.NArg() < 2 {
-			return fmt.Errorf("usage: swag peer send [--approval-token apv_...] [--kind ask|reply] [--topic slug] <peer-id> <message>")
+			return fmt.Errorf("usage: swag peer send (--confirm | --approval-token apv_...) [--kind ask|reply] [--topic slug] <peer-id> <message>")
 		}
 		peerID := fs.Arg(0)
 		msg := strings.Join(fs.Args()[1:], " ")
@@ -258,7 +258,7 @@ func cliApproveHuman(args []string) error {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(b, &res); err != nil || res.Token == "" {
-		return fmt.Errorf("unexpected response: %s", strings.TrimSpace(string(b)))
+		return fmt.Errorf("未能取回已确认的审批凭据，请检查卡片状态")
 	}
 	fmt.Println(res.Token)
 	return nil

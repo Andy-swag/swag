@@ -12,10 +12,11 @@ import (
 // Swag's memory files, readable and editable from the web UI.
 
 type memFile struct {
-	Name string    `json:"name"`
-	Text string    `json:"text"`
-	Size int64     `json:"size"`
-	Mod  time.Time `json:"mod"`
+	Revision string    `json:"revision"`
+	Name     string    `json:"name"`
+	Text     string    `json:"text"`
+	Size     int64     `json:"size"`
+	Mod      time.Time `json:"mod"`
 	// The old single-file memory, waiting to be moved into memory/.
 	Legacy bool `json:"legacy,omitempty"`
 }
@@ -26,7 +27,7 @@ func readMemFile(path string) *memFile {
 		return nil
 	}
 	b, _ := os.ReadFile(path)
-	return &memFile{Name: filepath.Base(path), Text: string(b), Size: fi.Size(), Mod: fi.ModTime()}
+	return &memFile{Revision: revision(string(b)), Name: filepath.Base(path), Text: string(b), Size: fi.Size(), Mod: fi.ModTime()}
 }
 
 func (s *Server) superMemory(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +36,7 @@ func (s *Server) superMemory(w http.ResponseWriter, r *http.Request) {
 	dir := sp.routerDir()
 	out := map[string]any{
 		"dir":        s.tilde(dir),
+		"sync":       sp.syncStatus(),
 		"files":      sp.memFiles(),
 		"loaded":     sp.loadedSize(),
 		"budget":     memoryBudget,
@@ -67,8 +69,9 @@ func (s *Server) superMemory(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) superSaveMemory(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Path string `json:"path"`
-		Text string `json:"text"`
+		Path     string  `json:"path"`
+		Revision *string `json:"revision"`
+		Text     string  `json:"text"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -82,20 +85,18 @@ func (s *Server) superSaveMemory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "太长了"})
 		return
 	}
-	p := filepath.Join(s.sup.memDir(), rel)
-	os.MkdirAll(filepath.Dir(p), 0o700)
 	text := strings.TrimRight(body.Text, "\n") + "\n"
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-		fail(w, err)
+	status, err := s.sup.saveLocalMemory(r.Context(), filepath.ToSlash(rel), text, body.Revision)
+	if err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
 		return
 	}
-	s.sup.PushRemoteRouterMemoryFile(r.Context(), filepath.ToSlash(rel), text)
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "sync": status, "revision": revision(text)})
 }
 
 func (s *Server) superMemorySync(w http.ResponseWriter, r *http.Request) {
 	res := s.sup.SyncMemoryMirrors(r.Context())
-	writeJSON(w, 200, map[string]any{"ok": true, "results": res})
+	writeJSON(w, 200, map[string]any{"ok": true, "results": res, "sync": s.sup.syncStatus()})
 }
 
 func (s *Server) superDream(w http.ResponseWriter, r *http.Request) {

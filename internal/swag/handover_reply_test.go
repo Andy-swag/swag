@@ -68,7 +68,7 @@ func TestFinishHandoverLinksHistory(t *testing.T) {
 	if got.Ref == routerName || !strings.HasPrefix(got.Ref, "h:") || len(got.Ref) <= 2 {
 		t.Fatalf("ref = %q, want non-empty h:<id> (not %q)", got.Ref, routerName)
 	}
-	if got.Text != "Swag 换了一个新会话，记忆已交接，点此翻看之前的对话" {
+	if got.Text != "Swag 未能重启，点此翻看交接前的对话" {
 		t.Fatalf("text = %q", got.Text)
 	}
 

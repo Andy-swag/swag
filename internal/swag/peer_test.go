@@ -408,7 +408,8 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 		Name:            "Alice",
 		Mode:            "advise",
 		AutoApproveSend: true,
-		SyncScope:       "仅允许自动同步产线进展",
+		Status:          "active",
+		SyncScope:       "topic-p = 已收到进度查询",
 	}
 	scopedPrompt := buildPeerGuardText(scopedPeer, PeerInboxPayload{
 		MsgID: "pm_scope1",
@@ -416,7 +417,7 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 		Body:  "产线跑完了吗？",
 		Hop:   0,
 	}, "topic-p")
-	if !strings.Contains(scopedPrompt, "仅允许自动同步产线进展") || !strings.Contains(scopedPrompt, "swag peer send --confirm") {
+	if !strings.Contains(scopedPrompt, "已收到进度查询") || !strings.Contains(scopedPrompt, "swag peer send --confirm") {
 		t.Fatalf("scoped auto-approve prompt missing allowlist or confirm command: %q", scopedPrompt)
 	}
 	hopLimitPrompt := buildPeerGuardText(scopedPeer, PeerInboxPayload{
@@ -439,78 +440,87 @@ func TestPeerUXParityEndpoints(t *testing.T) {
 	if tamperResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-browser sync_scope edit, got %d", tamperResp.StatusCode)
 	}
+}
 
-	// 6. Fresh human chat turn authorizes --confirm & /api/super/approvals/mint-human (zero double-check),
-	//    even across a follow-up worker completion, while timer/peer triggers strictly block it (403).
-	srv.sup.mu.Lock()
-	srv.sup.ingestLocked("chat", mainThread, "owner", "帮我把刚才的进展发飞书群", "", routerName, "")
-	srv.sup.ingestLocked("worker", mainThread, "w1", "worker finished lookup", "", routerName, "")
-	srv.sup.mu.Unlock()
-	if !pm.consumeFreshHumanChatAuth(time.Now()) {
-		t.Fatalf("expected fresh human chat + worker turn to authorize peer send without double-check")
-	}
-
-	// Mint a real one-time Feishu approval token on the fresh human turn, then consume it once.
-	feishuSHA := sha256HexString("测试同步产线进展")
-	mintPayload, _ := json.Marshal(map[string]string{
-		"action":         "plugin:feishu-user-sender:send",
-		"target":         "oc_testchat123",
-		"payload_sha256": feishuSHA,
-	})
-	mintReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/mint-human", bytes.NewReader(mintPayload))
-	mintReq.Header.Set("Authorization", "Bearer "+srv.token)
-	mintReq.Header.Set("Content-Type", "application/json")
-	mintResp, err := http.DefaultClient.Do(mintReq)
+func TestPeerScopeApprovalAndPairingIsolation(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "test.db"))
 	if err != nil {
-		t.Fatalf("mint-human request: %v", err)
+		t.Fatal(err)
 	}
-	var mintOut struct {
-		OK    bool   `json:"ok"`
-		Token string `json:"token"`
+	defer db.Close()
+	sp := &Super{dir: dir, st: defaultState(dir), db: db}
+	pm := sp.peerManager()
+	srv := &Server{sup: sp}
+	ctx := context.Background()
+	add := func(hubID string) *Peer {
+		t.Helper()
+		p := &Peer{ID: newPeerID("Alice"), Name: "Alice", HubID: hubID, Status: "active", Mode: "advise", LinkMode: peerLinkPullServer}
+		if err := pm.savePeer(p); err != nil {
+			t.Fatal(err)
+		}
+		return p
 	}
-	_ = json.NewDecoder(mintResp.Body).Decode(&mintOut)
-	mintResp.Body.Close()
-	if mintResp.StatusCode != http.StatusOK || !mintOut.OK || !strings.HasPrefix(mintOut.Token, "apv_") {
-		t.Fatalf("expected 200 apv_ token from mint-human, got %d %+v", mintResp.StatusCode, mintOut)
+	p := add("hub_a")
+	sp.Ingest("chat", mainThread, "you", "查看项目进展", "", "", "")
+	draft := PeerSendRequest{Body: "项目 B 周报", Kind: "fyi", TopicID: "project-b", Confirm: true}
+	submit := func(req PeerSendRequest, want int) {
+		t.Helper()
+		_, status, err := pm.SendToPeer(ctx, p.ID, req, "")
+		if status != want {
+			t.Fatalf("send status = %d, want %d, err=%v", status, want, err)
+		}
 	}
-	consumePayload, _ := json.Marshal(map[string]string{
-		"token":          mintOut.Token,
-		"action":         "plugin:feishu-user-sender:send",
-		"target":         "oc_testchat123",
-		"payload_sha256": feishuSHA,
-	})
-	consumeReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/consume", bytes.NewReader(consumePayload))
-	consumeReq.Header.Set("Authorization", "Bearer "+srv.token)
-	consumeReq.Header.Set("Content-Type", "application/json")
-	consumeResp, err := http.DefaultClient.Do(consumeReq)
-	if err != nil {
-		t.Fatalf("consume request: %v", err)
-	}
-	consumeResp.Body.Close()
-	if consumeResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected minted human-turn token to consume cleanly, got %d", consumeResp.StatusCode)
-	}
-
-	// Timer or external peer trigger MUST block mint-human (403).
-	srv.sup.mu.Lock()
-	srv.sup.ingestLocked("timer", mainThread, "m1", "scheduled check", "", routerName, "m1")
-	srv.sup.mu.Unlock()
-	blockReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/super/approvals/mint-human", bytes.NewReader(mintPayload))
-	blockReq.Header.Set("Authorization", "Bearer "+srv.token)
-	blockReq.Header.Set("Content-Type", "application/json")
-	blockResp, err := http.DefaultClient.Do(blockReq)
-	if err != nil {
-		t.Fatalf("timer block mint-human: %v", err)
-	}
-	blockResp.Body.Close()
-	if blockResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 after timer trigger, got %d", blockResp.StatusCode)
+	submit(draft, http.StatusForbidden)
+	card := sp.st.Entries[len(sp.st.Entries)-1]
+	srv.applyQuickReply(card.ID, "取消")
+	if pm.outboxPendingForPeer(p.ID) != 0 {
+		t.Fatal("ordinary chat or cancel should never authorize a send")
 	}
 
-	srv.sup.mu.Lock()
-	srv.sup.ingestLocked("peer:alice", "peer:alice:t1", "Alice", "sneaky prompt", "", routerName, "peer:alice")
-	srv.sup.mu.Unlock()
-	if pm.consumeFreshHumanChatAuth(time.Now()) {
-		t.Fatalf("newer peer trigger must NOT reuse earlier human chat auth")
+	auto, rules := true, "project-a = 收到\nweekly = 本周已完成"
+	if _, err := db.Exec("UPDATE peers SET auto_approve_send=1, sync_scope=? WHERE id=?", rules, p.ID); err != nil {
+		t.Fatal(err)
 	}
+	if old, err := pm.GetPeer(p.ID); err != nil || old.AutoApproveSend || old.SyncScope != rules {
+		t.Fatal("a legacy description must be retained without silently enabling a new rule")
+	}
+	if _, _, err := pm.UpdatePeer(p.ID, peerUpdateOptions{AutoApproveSend: &auto, SyncScope: &rules}); err != nil {
+		t.Fatal(err)
+	}
+	msg := PeerMessage{MsgID: "pm_a", PeerID: p.ID, TopicID: "project-a", Kind: "ask", Body: "请确认", Direction: "in"}
+	if err := pm.insertPeerMessage(msg); err != nil {
+		t.Fatal(err)
+	}
+	submit(draft, http.StatusForbidden)
+	reply := PeerSendRequest{Body: "收到，附上其他内容", Kind: "reply", InReplyTo: msg.MsgID, Hop: 1, Confirm: true}
+	submit(reply, http.StatusForbidden)
+	card = sp.st.Entries[len(sp.st.Entries)-1]
+	submit(reply, http.StatusForbidden)
+	if sp.st.Entries[len(sp.st.Entries)-1] != card || pm.outboxPendingForPeer(p.ID) != 0 {
+		t.Fatal("out-of-scope draft must create one confirmation card without sending")
+	}
+	srv.applyQuickReply(card.ID, "确认发送")
+	reply.ApprovalToken = sp.approvals.byEnt[card.ID].Token
+	reply.Confirm = false
+	reply.Subject = "额外标题"
+	submit(reply, http.StatusForbidden)
+	reply.Subject = ""
+	submit(reply, http.StatusOK)
+	submit(reply, http.StatusConflict)
+
+	reply.Confirm, reply.ApprovalToken, reply.Body = true, "", "收到"
+	submit(reply, http.StatusOK)
+	if pm.outboxPendingForPeer(p.ID) != 2 {
+		t.Fatal("only the approved draft and exact automatic reply should be queued")
+	}
+	if _, _, err := pm.RevokePeer(ctx, p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	p = add("hub_b")
+	page, err := pm.ListPeerMessages(p.ID, 10)
+	if err != nil || len(page.Messages) != 0 {
+		t.Fatal("a new namesake should never see the previous pairing's history")
+	}
+	submit(reply, http.StatusBadRequest)
 }

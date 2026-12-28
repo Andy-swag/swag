@@ -1,28 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#141416"/>
-      <stop offset="55%" stop-color="#0A0A0B"/>
-      <stop offset="100%" stop-color="#050506"/>
+    <linearGradient id="pearl" x1="16" y1="0" x2="41" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fffafa"/><stop offset=".52" stop-color="#ffeaf1"/><stop offset="1" stop-color="#ffc5d9"/>
     </linearGradient>
-    <linearGradient id="rim" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    <linearGradient id="rose" x1="15" y1="31" x2="43" y2="10" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b20f52"/><stop offset=".46" stop-color="#ec376d"/><stop offset="1" stop-color="#ff8b9d"/>
     </linearGradient>
-    <linearGradient id="upper" x1="145" y1="115" x2="365" y2="250" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F2F2F3"/>
+    <linearGradient id="berry" x1="47" y1="31" x2="22" y2="53" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a00b50"/><stop offset=".56" stop-color="#d71f63"/><stop offset="1" stop-color="#f55382"/>
     </linearGradient>
-    <linearGradient id="lower" x1="150" y1="265" x2="375" y2="405" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D4D4D8"/>
-      <stop offset="100%" stop-color="#9A9AA0"/>
+    <linearGradient id="link" x1="16" y1="28" x2="47" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#be105f"/><stop offset=".38" stop-color="#ef386f"/><stop offset="1" stop-color="#ff849b"/>
     </linearGradient>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bg)"/>
-  <rect x="18" y="18" width="476" height="476" rx="114" stroke="url(#rim)" stroke-width="4"/>
-  <g transform="rotate(-8 256 256)">
-    <path d="M 342 126 L 222 126 A 50 50 0 0 0 222 226 L 306 226" stroke="url(#upper)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 170 386 L 290 386 A 50 50 0 0 0 290 286 L 206 286" stroke="url(#lower)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="64" height="64" rx="18" fill="url(#pearl)"/>
+  <rect x=".6" y=".6" width="62.8" height="62.8" rx="17.4" stroke="white" stroke-opacity=".58" stroke-width="1.2"/>
+  <g transform="rotate(-14 32 32)">
+    <path d="M15 25c0-7.18 5.82-13 13-13h20a1 1 0 0 1 1 1 10 10 0 0 1-10 10H28a2 2 0 0 0-2 2c0 1.1.9 2 2 2l-4 6-7-1a13 13 0 0 1-2-7Z" fill="url(#rose)"/>
+    <path d="M49 39c0 7.18-5.82 13-13 13H16a1 1 0 0 1-1-1 10 10 0 0 1 10-10h11a2 2 0 0 0 0-4l4-6 7 1a13 13 0 0 1 2 7Z" fill="url(#berry)"/>
+    <path d="M15 25c0 7.18 5.82 13 13 13h8c7 0 10.6 3.2 11.2 7.6A13 13 0 0 0 36 26h-8c-7 0-10.6-3.2-11.2-7.6A13 13 0 0 0 15 25Z" fill="url(#link)"/>
   </g>
 </svg>

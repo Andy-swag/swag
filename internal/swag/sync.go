@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Cross-machine control-plane sync over the existing yamux HTTP tunnel:
@@ -34,83 +35,105 @@ const (
 
 func safeRelPath(rel string) (string, bool) {
 	rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
-	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") {
+	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") {
 		return "", false
 	}
 	return rel, true
 }
 
 func collectDirFiles(root string, skipDotApple bool) map[string]string {
+	files, _ := readSnapshotDir(root, skipDotApple)
+	return files
+}
+
+func readSnapshotDir(root string, skipApple bool) (map[string]string, error) {
 	out := map[string]string{}
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	var total int
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			if p == root && os.IsNotExist(err) {
+				return nil
+			}
+			return err
 		}
 		name := d.Name()
-		if skipDotApple && strings.HasPrefix(name, "._") {
-			return nil
-		}
 		if d.IsDir() {
-			if name == ".git" || strings.HasSuffix(name, ".git") {
+			if strings.HasSuffix(name, ".git") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
+		if skipApple && (strings.HasPrefix(name, "._") || name == ".DS_Store") || strings.HasPrefix(name, ".swag-tmp-") {
 			return nil
 		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
 		rel = filepath.ToSlash(rel)
-		if info, err := d.Info(); err != nil || info.Size() > 512*1024 {
-			return nil
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > memZipMaxFileBytes {
+			return fmt.Errorf("无法同步 %s，要求普通文件且不超过 2 MiB", rel)
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
-			return nil
+			return err
+		}
+		total += len(b)
+		if !utf8.Valid(b) || len(b) > memZipMaxFileBytes || total > maxSyncBodyBytes {
+			return fmt.Errorf("无法完整采集 %s，已停止同步", rel)
 		}
 		out[rel] = string(b)
 		return nil
 	})
-	return out
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func applyDirMirror(root string, files map[string]string, prune bool) error {
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if files == nil {
+		return errors.New("缺少同步清单")
+	}
+	for name, text := range files {
+		if len(text) > memZipMaxFileBytes {
+			return errors.New("文件超过同步上限")
+		}
+		if c, ok := safeRelPath(name); !ok || c != name {
+			// Import valid entries, but a filtered mirror is never authoritative for deletions.
+			prune = false
+		}
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
-	want := map[string]bool{}
-	for rel, content := range files {
-		clean, ok := safeRelPath(rel)
-		if !ok {
+	before, err := readSnapshotDir(root, true)
+	if err != nil {
+		return err
+	}
+	for name, text := range files {
+		if c, ok := safeRelPath(name); !ok || c != name {
 			continue
 		}
-		want[clean] = true
-		dst := filepath.Join(root, filepath.FromSlash(clean))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return err
+		if v, ok := before[name]; ok && v == text {
+			continue
 		}
-		if err := os.WriteFile(dst, []byte(content), 0o600); err != nil {
+		if err := updateVersion(filepath.Join(root, name), fileRev(before, name), text, false); err != nil {
 			return err
 		}
 	}
 	if prune {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
+		for name := range before {
+			if _, ok := files[name]; !ok && name != "README-MIRROR.md" {
+				if err := updateVersion(filepath.Join(root, name), fileRev(before, name), "", true); err != nil {
+					return err
+				}
 			}
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
-				return nil
-			}
-			rel = filepath.ToSlash(rel)
-			if rel == "README-MIRROR.md" {
-				return nil
-			}
-			if !want[rel] {
-				_ = os.Remove(p)
-			}
-			return nil
-		})
+		}
 	}
 	return nil
 }
@@ -150,46 +173,6 @@ func (s *Server) nodeReceiveMemoryMirror(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, map[string]any{"ok": true, "dir": dir, "files": len(body.Files)})
 }
 
-func (s *Server) nodeDreamPush(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		RouterMD string            `json:"router_md"`
-		InputMD  string            `json:"input_md"`
-		Memory   map[string]string `json:"memory"`
-		Dreams   map[string]string `json:"dreams"`
-	}
-	if !decodeLimit(w, r, maxSyncBodyBytes, &body) {
-		return
-	}
-	work := filepath.Join(swagDir(), dreamWorkSubdir)
-	if err := os.MkdirAll(filepath.Join(work, "dream"), 0o700); err != nil {
-		writeJSON(w, 500, map[string]any{"error": err.Error()})
-		return
-	}
-	if err := os.MkdirAll(filepath.Join(work, "dreams"), 0o700); err != nil {
-		writeJSON(w, 500, map[string]any{"error": err.Error()})
-		return
-	}
-	if body.RouterMD != "" {
-		writeRouterDocFiles(work, body.RouterMD)
-	}
-	if body.InputMD != "" {
-		_ = os.WriteFile(filepath.Join(work, "dream", "input.md"), []byte(body.InputMD), 0o600)
-	}
-	if body.Memory != nil {
-		if err := applyDirMirror(filepath.Join(work, "memory"), body.Memory, true); err != nil {
-			writeJSON(w, 500, map[string]any{"error": err.Error()})
-			return
-		}
-	}
-	if body.Dreams != nil {
-		if err := applyDirMirror(filepath.Join(work, "dreams"), body.Dreams, false); err != nil {
-			writeJSON(w, 500, map[string]any{"error": err.Error()})
-			return
-		}
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "dir": work})
-}
-
 func writeRouterDocFiles(dir, doc string) {
 	for _, name := range []string{"ROUTER.md", "CLAUDE.md", "AGENTS.md", "GEMINI.md"} {
 		_ = os.WriteFile(filepath.Join(dir, name), []byte(doc), 0o600)
@@ -216,14 +199,6 @@ func (s *Server) nodeRouterDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "dir": work})
 }
 
-func (s *Server) nodeDreamPull(w http.ResponseWriter, r *http.Request) {
-	work := filepath.Join(swagDir(), dreamWorkSubdir)
-	writeJSON(w, 200, map[string]any{
-		"memory": collectDirFiles(filepath.Join(work, "memory"), true),
-		"dreams": collectDirFiles(filepath.Join(work, "dreams"), true),
-	})
-}
-
 func nodeRouterMemDir() string {
 	dw := filepath.Join(swagDir(), dreamWorkSubdir, "memory")
 	if fi, err := os.Stat(dw); err == nil && fi.IsDir() {
@@ -233,29 +208,34 @@ func nodeRouterMemDir() string {
 }
 
 func (s *Server) nodeRouterMemoryGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"files": collectDirFiles(nodeRouterMemDir(), true)})
+	nodeMemoryMu.Lock()
+	defer nodeMemoryMu.Unlock()
+	files, err := readSnapshotDir(nodeRouterMemDir(), true)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	_, statErr := os.Stat(nodeRouterMemDir())
+	writeJSON(w, 200, map[string]any{"files": files, "complete": statErr == nil})
 }
-
 func (s *Server) nodeRouterMemorySave(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Path string `json:"path"`
-		Text string `json:"text"`
+		Path, Text string
+		Base       *string
+		Remove     bool
 	}
-	if !decode(w, r, &body) {
+	if !decodeLimit(w, r, maxSyncBodyBytes, &body) {
 		return
 	}
 	rel, ok := safeRelPath(body.Path)
-	if !ok || !strings.HasSuffix(rel, ".md") || rel == "messages.md" {
-		writeJSON(w, 400, map[string]any{"error": "invalid memory path"})
+	if !ok || rel != body.Path || rel == "messages.md" || !isAllowedMemoryRel(rel) || body.Base == nil || len(body.Text) > memZipMaxFileBytes {
+		writeJSON(w, 400, map[string]any{"error": "invalid memory version or path"})
 		return
 	}
-	dst := filepath.Join(nodeRouterMemDir(), filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		writeJSON(w, 500, map[string]any{"error": err.Error()})
-		return
-	}
-	if err := os.WriteFile(dst, []byte(body.Text), 0o600); err != nil {
-		writeJSON(w, 500, map[string]any{"error": err.Error()})
+	nodeMemoryMu.Lock()
+	defer nodeMemoryMu.Unlock()
+	if err := updateVersion(filepath.Join(nodeRouterMemDir(), rel), *body.Base, body.Text, body.Remove); err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
@@ -363,6 +343,8 @@ type larkNoticeWire struct {
 	Options    []string `json:"options,omitempty"`
 	OptionURLs []string `json:"option_urls,omitempty"`
 	Check      bool     `json:"check,omitempty"`
+	Approval   bool     `json:"approval,omitempty"`
+	LarkOwner  string   `json:"lark_owner,omitempty"`
 }
 
 func (s *Server) nodeLarkStatus(w http.ResponseWriter, r *http.Request) {
@@ -491,7 +473,13 @@ func (s *Server) nodeJSON(ctx context.Context, machineID, method, path string, r
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSyncBodyBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxSyncBodyBytes {
+		return errors.New("远端响应超过 16 MiB")
+	}
 	if resp.StatusCode >= 300 {
 		var er struct {
 			Error string `json:"error"`
@@ -501,16 +489,11 @@ func (s *Server) nodeJSON(ctx context.Context, machineID, method, path string, r
 		}
 		return fmt.Errorf("node %s %s: HTTP %d", machineID, path, resp.StatusCode)
 	}
-	if respOut != nil && len(raw) > 0 {
+	if respOut != nil {
 		return json.Unmarshal(raw, respOut)
 	}
 	return nil
 }
-
-var remoteRouterMemSync = struct {
-	sync.Mutex
-	at time.Time
-}{}
 
 func (sp *Super) remoteRouterMachineID() string {
 	if sp.s == nil || sp.s.herdr == nil {
@@ -530,66 +513,6 @@ func (sp *Super) remoteRouterMachineID() string {
 	return ""
 }
 
-func (sp *Super) PullRemoteRouterMemory(ctx context.Context, force bool) {
-	id := sp.remoteRouterMachineID()
-	if id == "" {
-		return
-	}
-	remoteRouterMemSync.Lock()
-	if !force && time.Since(remoteRouterMemSync.at) < 4*time.Second {
-		remoteRouterMemSync.Unlock()
-		return
-	}
-	remoteRouterMemSync.at = time.Now()
-	remoteRouterMemSync.Unlock()
-
-	cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	var res struct {
-		Files map[string]string `json:"files"`
-	}
-	if err := sp.s.nodeJSON(cctx, id, "GET", "/api/node/router-memory", nil, &res); err != nil || len(res.Files) == 0 {
-		return
-	}
-	memDir := sp.memDir()
-	for rel, content := range res.Files {
-		clean, ok := safeRelPath(rel)
-		if !ok || clean == "messages.md" {
-			continue
-		}
-		dst := filepath.Join(memDir, filepath.FromSlash(clean))
-		if cur, err := os.ReadFile(dst); err == nil && string(cur) == content {
-			continue
-		}
-		_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-		_ = os.WriteFile(dst, []byte(content), 0o600)
-	}
-	if entries, err := os.ReadDir(filepath.Join(memDir, "tasks")); err == nil {
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-				continue
-			}
-			activeRel := "tasks/" + e.Name()
-			doneRel := "tasks/done/" + e.Name()
-			if _, stillActive := res.Files[activeRel]; !stillActive {
-				if _, movedDone := res.Files[doneRel]; movedDone {
-					_ = os.Remove(filepath.Join(memDir, "tasks", e.Name()))
-				}
-			}
-		}
-	}
-}
-
-func (sp *Super) PushRemoteRouterMemoryFile(ctx context.Context, rel, text string) {
-	id := sp.remoteRouterMachineID()
-	if id == "" {
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	_ = sp.s.nodeJSON(cctx, id, "POST", "/api/node/router-memory", map[string]any{"path": rel, "text": text}, nil)
-}
-
 // SyncMemoryMirrors pushes the Hub's authoritative memory/ directory as a
 // read-only mirror (~/.swag/memory-mirror/) to every online remote node.
 func (sp *Super) SyncMemoryMirrors(ctx context.Context) map[string]string {
@@ -604,7 +527,11 @@ func (sp *Super) syncMemoryMirrors(ctx context.Context, pullFirst bool) map[stri
 	if pullFirst {
 		sp.PullRemoteRouterMemory(ctx, true)
 	}
-	files := collectDirFiles(sp.memDir(), true)
+	files, err := readSnapshotDir(sp.memDir(), true)
+	if err != nil {
+		results["hub"] = "error: " + err.Error()
+		return results
+	}
 	machines := sp.s.herdr.Machines()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -670,45 +597,6 @@ func (sp *Super) notifyRouterDocChanged(doc []byte) {
 		}
 		queue()
 	}()
-}
-
-func (sp *Super) pushDreamWork(ctx context.Context, machineID string) (string, error) {
-	routerMD, _ := os.ReadFile(filepath.Join(sp.routerDir(), "ROUTER.md"))
-	inputMD, _ := os.ReadFile(filepath.Join(sp.routerDir(), "dream", "input.md"))
-	payload := map[string]any{
-		"router_md": string(routerMD),
-		"input_md":  string(inputMD),
-		"memory":    collectDirFiles(sp.memDir(), true),
-		"dreams":    collectDirFiles(filepath.Join(sp.routerDir(), "dreams"), true),
-	}
-	var res struct {
-		Dir string `json:"dir"`
-	}
-	if err := sp.s.nodeJSON(ctx, machineID, "POST", "/api/node/dream-push", payload, &res); err != nil {
-		return "", err
-	}
-	return res.Dir, nil
-}
-
-func (sp *Super) pullDreamWork(ctx context.Context, machineID string) error {
-	var res struct {
-		Memory map[string]string `json:"memory"`
-		Dreams map[string]string `json:"dreams"`
-	}
-	if err := sp.s.nodeJSON(ctx, machineID, "GET", "/api/node/dream-pull", nil, &res); err != nil {
-		return err
-	}
-	if len(res.Memory) > 0 {
-		if err := applyDirMirror(sp.memDir(), res.Memory, true); err != nil {
-			return err
-		}
-	}
-	if len(res.Dreams) > 0 {
-		if err := applyDirMirror(filepath.Join(sp.routerDir(), "dreams"), res.Dreams, false); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // collectExternalDreamInput pulls opted-in external session digests from Hub
@@ -822,6 +710,12 @@ func (s *Server) larkNotify(ctx context.Context, ns []notice, link string) error
 	id, want := s.resolveLarkMachine()
 	if want != "" && id == "" {
 		return fmt.Errorf("指定的飞书机器 %q 未在线", want)
+	}
+	ns = matchingLarkNotices(ns, func(n notice) bool {
+		return n.larkMachine == "" || n.larkMachine == id || (id == "" && n.larkMachine == "hub")
+	})
+	if len(ns) == 0 {
+		return nil
 	}
 	if id != "" {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)

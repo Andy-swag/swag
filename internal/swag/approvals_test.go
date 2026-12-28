@@ -80,3 +80,53 @@ func TestApprovalLifecycleAndConsume(t *testing.T) {
 		t.Fatalf("expected 409 on replay, got %d: %s", w2.Code, w2.Body.String())
 	}
 }
+
+func TestApprovalLookupRequiresActiveCardAndRecallRevokesIt(t *testing.T) {
+	sp := &Super{st: defaultState(t.TempDir())}
+	srv := &Server{sup: sp}
+	sc := approvalScope{
+		Action: "plugin:feishu-user-sender:send", Target: "group-a",
+		PayloadSHA256: sha256HexString("draft"), ApproveOption: "确认发送",
+	}
+	cancel := sc
+	cancel.ApproveOption = "取消"
+	if _, err := normalizeApprovalScope(cancel, []string{cancel.ApproveOption, sc.ApproveOption}); err == nil {
+		t.Fatal("a cancellation cannot be configured as the approving choice")
+	}
+	lookup := func(target string, want int) string {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"action": sc.Action, "target": target, "payload_sha256": sc.PayloadSHA256})
+		w := httptest.NewRecorder()
+		srv.superApprovalMintHuman(w, httptest.NewRequest("POST", "/api/super/approvals/mint-human", bytes.NewReader(b)))
+		if w.Code != want {
+			t.Fatalf("lookup status = %d, want %d", w.Code, want)
+		}
+		var found struct{ Token string }
+		_ = json.Unmarshal(w.Body.Bytes(), &found)
+		return found.Token
+	}
+	sp.Ingest("chat", mainThread, "you", "查看进展", "", "", "")
+	lookup(sc.Target, http.StatusForbidden)
+	for _, option := range []string{"取消", "确认发送"} {
+		card, _ := sp.replyWithApproval(mainThread, "draft", "", []string{sc.ApproveOption, "取消"}, false, sc)
+		lookup(sc.Target, http.StatusForbidden)
+		srv.applyQuickReply(card.ID, option)
+		if option == "取消" {
+			lookup(sc.Target, http.StatusForbidden)
+			continue
+		}
+		lookup("group-b", http.StatusForbidden)
+		tok := lookup(sc.Target, http.StatusOK)
+		if tok == "" || tok != lookup(sc.Target, http.StatusOK) || tok != sp.approvals.byEnt[card.ID].Token {
+			t.Fatal("lookup must return the same card grant without issuing another")
+		}
+		answer := sp.st.Entries[len(sp.st.Entries)-1]
+		b, _ := json.Marshal(map[string]string{"id": answer.ID})
+		w := httptest.NewRecorder()
+		srv.superRecall(w, httptest.NewRequest("POST", "/api/super/recall", bytes.NewReader(b)))
+		if w.Code != http.StatusOK || sp.approvals.byTok[tok].Status != "revoked" {
+			t.Fatalf("recall failed to revoke the pending send, code=%d", w.Code)
+		}
+		lookup(sc.Target, http.StatusForbidden)
+	}
+}

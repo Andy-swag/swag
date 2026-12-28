@@ -6,7 +6,7 @@
   const LEGACY_KEY = "swag.wallpaper.v1";
   const PRESET_SLAMDUNK = "/wallpaper-slamdunk.jpg";
   const PRESET_SAKURA = "/wallpaper-sakura.jpg";
-  const DEFAULTS = { mode: "slamdunk", src: PRESET_SLAMDUNK, opacity: 34, blur: 0 };
+  const DEFAULTS = { mode: "none", src: "", opacity: 22, blur: 0 };
 
   function presetUrl(mode) {
     if (mode === "slamdunk") return PRESET_SLAMDUNK;
@@ -20,7 +20,7 @@
       if (raw && typeof raw === "object") {
         const mode = (raw.mode === "slamdunk" || raw.mode === "sakura" || raw.mode === "custom" || raw.mode === "none")
           ? raw.mode
-          : "slamdunk";
+          : "none";
         const src = typeof raw.src === "string" && raw.src ? raw.src : presetUrl(mode);
         const opacity = Number.isFinite(+raw.opacity) ? Math.max(0, Math.min(100, Math.round(+raw.opacity))) : DEFAULTS.opacity;
         const blur = Number.isFinite(+raw.blur) ? Math.max(0, Math.min(16, Math.round(+raw.blur))) : DEFAULTS.blur;

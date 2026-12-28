@@ -30,6 +30,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("POST /api/super/recall", s.superRecall)
 	api("POST /api/super/spawn", s.superSpawn)
 	api("POST /api/super/send", s.superSend)
+	api("POST /api/super/deliveries/resolve", s.resolveWorkerDelivery)
 	api("POST /api/super/report", s.superReport)
 	api("POST /api/super/subscribe", s.superSubscribe)
 	api("POST /api/super/stop", s.superStop)
@@ -71,6 +72,7 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 	api("GET /api/super/search", s.superSearch)
 	api("GET /api/super/memory", s.superMemory)
 	api("POST /api/super/memory", s.superSaveMemory)
+	api("POST /api/super/memory/conflict", s.superMemoryConflict)
 	api("POST /api/super/dream", s.superDream)
 	api("POST /api/super/router/restart", s.superRestartRouter)
 	s.extraSuperRoutes(mux)
@@ -81,10 +83,13 @@ func (s *Server) superRoutes(mux *http.ServeMux) {
 // ---------------------------------------------------------------- snapshot
 
 type routerView struct {
-	Alive  bool   `json:"alive"`
-	Status string `json:"status"`
-	PaneID string `json:"pane_id,omitempty"`
-	Kind   string `json:"kind"`
+	Phase           string    `json:"phase"`
+	OldestQueuedAt  time.Time `json:"oldest_queued_at,omitzero"`
+	LastDeliveredAt time.Time `json:"last_delivered_at,omitzero"`
+	Alive           bool      `json:"alive"`
+	Status          string    `json:"status"`
+	PaneID          string    `json:"pane_id,omitempty"`
+	Kind            string    `json:"kind"`
 	// How full its context is (percent), and when it rotates to a fresh session.
 	Context  int  `json:"context,omitempty"`
 	RotateAt int  `json:"rotate_at"`
@@ -100,6 +105,8 @@ type routerView struct {
 }
 
 type superView struct {
+	UncertainDeliveries []workerDeliveryView `json:"uncertain_deliveries,omitempty"`
+
 	Router  routerView `json:"router"`
 	Entries []*Entry   `json:"entries"`
 	Earlier bool       `json:"earlier,omitempty"` // older chat than Entries: /api/super/earlier
@@ -110,7 +117,7 @@ type superView struct {
 	ReadCursor string            `json:"read_cursor,omitempty"`
 	MsgStates  map[string]string `json:"msg_states,omitempty"`
 	Workers    []*Worker         `json:"workers"`
-	Queued  int          `json:"queued"`
+	Queued     int               `json:"queued"`
 	// QueuedRouter: those waiting for Swag itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
 	InboxNeed    int  `json:"inbox_need"`
@@ -144,6 +151,9 @@ func (s *Server) superState(ctx context.Context) superView {
 	} else if sp.routerLaunching {
 		v.Router.Status = "starting"
 	}
+	v.Router.OldestQueuedAt = sp.oldestRouterQueueLocked()
+	v.Router.LastDeliveredAt = sp.st.routerHealth.LastDeliveredAt
+	v.Router.Phase = sp.routerPhaseLocked(live[routerName], v.Router.OldestQueuedAt)
 	v.Router.Context, v.Router.RotateAt, v.Router.Handover = sp.routerUsage.Pct(), sp.rotateAtLocked(), sp.handover != nil
 	v.Router.Dreaming = sp.dream != nil
 	st := sp.st.Settings
@@ -180,6 +190,7 @@ func (s *Server) superState(ctx context.Context) superView {
 	}
 	sort.Slice(v.Workers, func(i, j int) bool { return v.Workers[i].CreatedAt.After(v.Workers[j].CreatedAt) })
 	v.Follow = sp.followLocked()
+	v.UncertainDeliveries = sp.pendingWorkerDeliveriesLocked()
 	for _, t := range sp.st.Triggers {
 		if t.Status == "queued" {
 			v.Queued++
@@ -231,103 +242,6 @@ func (s *Server) superEvents(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- conversation
 
-func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Text, Machine, Kind, Model, Effort, Re string
-		SourceLabel                            string `json:"source_label"`
-		SourceURL                              string `json:"source_url"`
-		SourceContext                          string `json:"source_context"`
-	}
-	if !decode(w, r, &body) || strings.TrimSpace(body.Text) == "" {
-		if strings.TrimSpace(body.Text) == "" {
-			writeJSON(w, 400, map[string]any{"error": "empty message"})
-		}
-		return
-	}
-	sp := s.sup
-	sp.mu.Lock()
-	re := sp.deckQuoteLocked(body.Re)
-	if dup := sp.dupRecentUserSayLocked(body.Text, re); dup != nil { sp.mu.Unlock(); writeJSON(w, 200, map[string]any{"entry": dup.ID, "deduped": true}); return }
-	ref := strings.TrimSpace(body.SourceURL)
-	if ref == "" { ref = strings.TrimSpace(body.SourceLabel) }
-	if ref == "" && strings.TrimSpace(body.SourceContext) != "" { ref = "external" }
-	e := sp.addEntryReLocked("user", mainThread, body.Text, ref, "", re)
-	text := appendSaySourceContext(body.Text, body.SourceLabel, body.SourceURL, body.SourceContext)
-	if re != nil { // which of your messages they mean: Swag need not guess
-		text = "[In reply to what you said earlier: \"" + clip(re.Text, 300) + "\"]\n" + text + sp.handleApprovalPickLocked(re, body.Text)
-	}
-	st := sp.st.Settings
-	var hint []string
-	if m := s.machineByName(body.Machine); m != "" || body.Machine == "local" {
-		if m != st.WorkerMachine {
-			name := "hub"
-			if m != "" {
-				name = m
-			}
-			hint = append(hint, "--machine "+name)
-		}
-	}
-	if body.Kind == "agy" { // the composer's name for it
-		body.Kind = "antigravity"
-	}
-	resolvedKind := resolveAgentKind(s.home, body.Kind)
-	if resolvedKind != "" && resolvedKind != resolveAgentKind(s.home, st.WorkerKind) {
-		hint = append(hint, "--kind "+body.Kind)
-	}
-	// Model choices only differ from the defaults for the default kind.
-	defModel, defEffort := "", ""
-	if resolvedKind == "" || resolvedKind == resolveAgentKind(s.home, st.WorkerKind) {
-		defModel, defEffort = st.WorkerModel, st.WorkerEffort
-	}
-	if m := strings.TrimSpace(body.Model); m != "" && m != defModel && modelNameRe.MatchString(m) {
-		hint = append(hint, "--model "+m)
-	}
-	if e := strings.TrimSpace(body.Effort); e != "" && e != defEffort && modelNameRe.MatchString(e) {
-		hint = append(hint, "--effort "+e)
-	}
-	if len(hint) > 0 {
-		text += "\n\n[The human picked where this runs: spawn with " + strings.Join(hint, " ") + "]"
-	}
-	t := sp.ingestLocked("chat", mainThread, "you", text, "", "", e.ID)
-	sp.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"entry": e.ID, "trigger": t.ID})
-}
-
-func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Text, Thread, Re, Suggest string
-		Options                   []string `json:"options"`
-		Check                     bool     `json:"check"`
-		approvalScope
-	}
-	if !decode(w, r, &body) { return }
-	if strings.TrimSpace(body.Text) == "" { writeJSON(w, 400, map[string]any{"error": "empty reply"}); return }
-	sc, err := normalizeApprovalScope(body.approvalScope, body.Options)
-	if err != nil { writeJSON(w, 400, map[string]any{"error": err.Error()}); return }
-	e, warn := s.sup.Reply(body.Thread, body.Text, body.Re, body.Options, body.Check)
-	s.sup.setEntrySuggest(e.ID, body.Suggest)
-	_ = s.sup.issueApprovalForEntry(e.ID, sc)
-	res := map[string]any{"ok": true, "entry": e.ID}
-	if warn != "" { res["warning"] = warn }
-	writeJSON(w, 200, res)
-}
-
-func (s *Server) superDismiss(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ID string `json:"id"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	id := strings.TrimSpace(body.ID)
-	if id == "" {
-		writeJSON(w, 400, map[string]any{"error": "id is required"})
-		return
-	}
-	s.sup.Dismiss(id)
-	writeJSON(w, 200, map[string]any{"ok": true})
-}
-
 func (s *Server) superPin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID     string `json:"id"`
@@ -371,12 +285,12 @@ func replyLen(s string) int {
 
 func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Kind      string  `json:"kind"`
-		Cwd       string  `json:"cwd"`
-		Task      string  `json:"task"`
-		Thread    string  `json:"thread"`
-		Name      string  `json:"name"`
-		By        string  `json:"by"`
+		Kind        string  `json:"kind"`
+		Cwd         string  `json:"cwd"`
+		Task        string  `json:"task"`
+		Thread      string  `json:"thread"`
+		Name        string  `json:"name"`
+		By          string  `json:"by"`
 		Machine     *string `json:"machine"`
 		Group       string  `json:"group"`
 		Role        string  `json:"role"`
@@ -471,23 +385,44 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 		Thread    string `json:"thread"`
 		Interrupt bool   `json:"interrupt"`
 	}
-	if !decode(w, r, &body) { return }
+	if !decode(w, r, &body) {
+		return
+	}
 	sp := s.sup
 	sp.mu.Lock()
 	wk := sp.st.Workers[body.To]
-	if wk == nil || wk.Ended {
+	if wk != nil && sp.deliveryPendingLocked(wk) {
+		sp.mu.Unlock()
+		writeJSON(w, 409, map[string]any{"error": "该会话有待核实的投递，请先核实收据"})
+		return
+	}
+	if wk == nil || wk.Ended || wk.hibernating {
 		sp.mu.Unlock()
 		writeJSON(w, 404, map[string]any{"error": "no running worker named " + body.To})
 		return
 	}
+	wk.cancelHibernateLocked()
 	wkCopy := *wk
-	if body.Thread == "" { body.Thread = wk.Thread }
+	if body.Thread == "" {
+		body.Thread = wk.Thread
+	}
 	sp.mu.Unlock()
 	interrupted := body.Interrupt && sp.interruptWorkerForSend(r.Context(), &wkCopy)
 	sp.mu.Lock()
+	if wk != sp.st.Workers[body.To] || wk.Ended || wk.hibernating || sp.deliveryPendingLocked(wk) {
+		sp.mu.Unlock()
+		writeJSON(w, 409, map[string]any{"error": "worker has changed during send"})
+		return
+	}
+	wk.cancelHibernateLocked()
 	t := sp.ingestLocked("router", body.Thread, routerName, body.Text, "", body.To, "")
+	if err := sp.flushLocked(); err != nil {
+		t.Status = "ignored"
+		sp.mu.Unlock()
+		writeJSON(w, 503, map[string]any{"error": "保存任务失败，未投递"})
+		return
+	}
 	sp.mu.Unlock()
-	sp.cancelOneShotHibernate(body.To)
 	writeJSON(w, 202, map[string]any{"trigger": t.ID, "interrupted": interrupted, "note": "queued; delivered when the worker is free"})
 }
 
@@ -500,22 +435,23 @@ func (s *Server) superReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := body.Worker
-	if name == "" && body.Pane != "" {
+	if body.Pane != "" {
 		// A worker on another computer reports through that computer's token.
 		if _, d := s.identity(r); d != nil && d.Kind == "machine" {
 			body.Pane = join(body.Pane, d.ID)
 		}
-		name = s.sup.workerByPane(body.Pane)
+		if name == "" {
+			name = s.sup.workerByPane(body.Pane)
+		}
 	}
 	if name == "" {
 		writeJSON(w, 400, map[string]any{"error": "could not tell which worker you are; pass --worker <name>"})
 		return
 	}
-	if err := s.sup.Report(name, strings.TrimSpace(body.Text)); err != nil {
+	if err := s.sup.reportWorker(name, body.Pane, strings.TrimSpace(body.Text), body.Done); err != nil {
 		writeJSON(w, 404, map[string]any{"error": err.Error()})
 		return
 	}
-	if body.Done || s.sup.isOneShotWorker(name) { s.sup.scheduleOneShotHibernate(name) }
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -559,42 +495,19 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
 	sp.mu.Lock()
 	wk := sp.st.Workers[body.Worker]
-	sp.mu.Unlock()
 	if wk == nil {
+		sp.mu.Unlock()
 		writeJSON(w, 404, map[string]any{"error": "unknown worker"})
 		return
 	}
-	if wk.Ended && wk.PaneID == "" && wk.WorkspaceID == "" {
+	if wk.hibernating || (wk.Ended && wk.PaneID == "" && wk.WorkspaceID == "") {
+		sp.mu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
-	if wk.Session == "" && wk.PaneID != "" {
-		// herdr does not always know (Antigravity): ask the pane's machine.
-		local, m := split(wk.PaneID)
-		if ps := s.titlesFor(m, r.Context())[local]; ps.Session != "" {
-			sp.mu.Lock()
-			wk.Session = ps.Session
-			sp.mu.Unlock()
-		}
-	}
-	s.stopPaneGracefully(r.Context(), wk.Kind, wk.PaneID)
-	if kinds[wk.Kind] == "codex" && wk.Session != "" {
-		// Its turn runs in Codex's shared daemon and outlives the terminal.
-		if err := s.stopCodexTurn(r.Context(), wk.Machine, wk.Session); err != nil {
-			log.Printf("stop %s: interrupt its codex turn: %v", wk.Name, err)
-		}
-	}
-	if wk.WorkspaceID != "" {
-		s.herdr.Call(r.Context(), "workspace.close", map[string]any{"workspace_id": wk.WorkspaceID}, nil)
-	}
-	s.herdr.ForgetName(wk.Name)
-	sp.mu.Lock()
-	wk.Ended, wk.EndedAt, wk.Status, wk.PaneID = true, time.Now(), "stopped", ""
-	for _, th := range sp.st.Threads {
-		th.Subscribers = remove(th.Subscribers, wk.Name)
-	}
-	sp.addEntryLocked("event", wk.Thread, wk.Name+" 已停止", wk.Name, "info")
-	sp.mu.Unlock()
+	wk.cancelHibernateLocked()
+	wk.hibernating = true
+	sp.stopWorkerLocked(r.Context(), wk, false)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -602,7 +515,9 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("source")), "transcript") {
 		if out, ok := s.sup.showWorkerTranscript(r.Context(), id); ok {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8"); io.WriteString(w, out); return
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			io.WriteString(w, out)
+			return
 		}
 	}
 	if out, ok := s.sup.Show(id); ok {
@@ -623,6 +538,8 @@ func (s *Server) superList(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, s.sup.List())
 }
 
+var legacyApprovalNote = regexp.MustCompile(`\[approval token=[^\n]*`)
+
 func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {
 	sp := s.sup
 	sp.mu.Lock()
@@ -634,7 +551,7 @@ func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {
 	out := make([]*Trigger, 0, len(ts))
 	for i := len(ts) - 1; i >= 0; i-- {
 		cp := *ts[i]
-		cp.Text = clip(formatTriggerForInbox(cp.Source, cp.Text), 2400)
+		cp.Text = clip(formatTriggerForInbox(cp.Source, legacyApprovalNote.ReplaceAllString(cp.Text, "[已隐藏审批凭证]")), 2400)
 		out = append(out, &cp)
 	}
 	activeWorkers := map[string]map[string]string{}
@@ -702,9 +619,14 @@ func (s *Server) superAddTimer(w http.ResponseWriter, r *http.Request) {
 		Spec, Text, Thread, Target, Machine, Group, Role, Owner string
 		CheckCmd                                                string `json:"check_cmd"`
 	}
-	if !decode(w, r, &body) { return }
+	if !decode(w, r, &body) {
+		return
+	}
 	if strings.TrimSpace(body.CheckCmd) != "" {
-		if master, _ := s.identity(r); !master { writeJSON(w, 403, map[string]any{"error": "check_cmd requires hub master token"}); return }
+		if master, _ := s.identity(r); !master {
+			writeJSON(w, 403, map[string]any{"error": "check_cmd requires hub master token"})
+			return
+		}
 	}
 	next, err := parseSpec(body.Spec, time.Now())
 	if err != nil || strings.TrimSpace(body.Text) == "" {
@@ -829,31 +751,6 @@ func (s *Server) superSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.sup.SearchWithOptions(thread, q, role, before, limit))
 }
 
-// superLark says whom lark-cli (on Hub or configured LarkMachine) would write to.
-func (s *Server) superLark(w http.ResponseWriter, r *http.Request) {
-	ready, who, via, problem := s.larkStatus(r.Context(), r.URL.Query().Has("fresh"))
-	writeJSON(w, 200, map[string]any{"ready": ready, "who": who, "via": via, "problem": problem})
-}
-
-func (s *Server) superLarkTest(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Text string `json:"text"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	if strings.TrimSpace(body.Text) == "" {
-		body.Text = "Swag 飞书通知测试：连接正常 ✅"
-	}
-	link := ""
-	if u := s.externalWebBaseURL(s.sup.seenURL); u != "" {
-		link = larkJumpURL(strings.TrimRight(u, "/") + "/#/swag")
-	}
-	if err := s.larkNotify(r.Context(), []notice{{tone: "info", text: body.Text}}, link); err != nil {
-		writeJSON(w, 502, map[string]any{"error": err.Error()})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true})
-}
-
 func (s *Server) superDreamPin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Ref    string `json:"ref"`
@@ -974,8 +871,11 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superRestartRouter(w http.ResponseWriter, r *http.Request) {
-	s.sup.RestartRouter(r.Context())
-	writeJSON(w, 202, map[string]any{"ok": true})
+	if err := s.sup.RestartRouter(r.Context()); err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 202, map[string]any{"ok": true, "status": "restarting"})
 }
 
 // ---------------------------------------------------------------- webhooks

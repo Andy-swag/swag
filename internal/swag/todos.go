@@ -244,6 +244,9 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 	sp.mu.Lock()
 	rawPend := sp.pendingLocked(time.Now())
 	entryText := map[string]string{}
+	for _, e := range sp.st.olderPending {
+		entryText[e.ID] = e.Text
+	}
 	for _, e := range sp.st.Entries {
 		entryText[e.ID] = e.Text
 	}
@@ -289,12 +292,8 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 		tasks = append(tasks, liveTask{Name: f.Name, Title: title, Summary: summary, Text: clip(strings.TrimSpace(f.Text), 1500), Mod: f.Mod, Workers: matched})
 	}
 	type pendingView struct {
-		ID      string    `json:"id"`
-		At      time.Time `json:"at"`
-		Summary string    `json:"summary"`
-		Text    string    `json:"text"`
-		Options []string  `json:"options,omitempty"`
-		Check   bool      `json:"check,omitempty"`
+		PendingItem
+		Text string `json:"text"`
 	}
 	pending := make([]pendingView, 0, len(rawPend))
 	for _, p := range rawPend {
@@ -303,7 +302,7 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 			full = p.Summary
 		}
 		pending = append(pending, pendingView{
-			ID: p.ID, At: p.At, Summary: p.Summary, Text: full, Options: p.Options, Check: p.Check,
+			PendingItem: p, Text: full,
 		})
 	}
 	openTodos := 0
@@ -756,6 +755,18 @@ func (s *Server) superRecall(w http.ResponseWriter, r *http.Request) {
 		sp.mu.Unlock()
 		writeJSON(w, 400, map[string]any{"error": "仅支持撤回自己发出的消息"})
 		return
+	}
+	if re := recalled.Re; re != nil && sp.ensureApprovalsLocked().byEnt[re.Entry] != nil {
+		if err := sp.revokeApprovalLocked(re.Entry); err != nil {
+			sp.mu.Unlock()
+			writeJSON(w, 500, map[string]any{"error": "无法保存审批撤销状态，请重试"})
+			return
+		}
+		// Removing the answer must not make a revoked card actionable again.
+		if sp.st.Dismissed == nil {
+			sp.st.Dismissed = map[string]bool{}
+		}
+		sp.st.Dismissed[re.Entry] = true
 	}
 	text := recalled.Text
 	recent := time.Since(recalled.At) < 10*time.Minute

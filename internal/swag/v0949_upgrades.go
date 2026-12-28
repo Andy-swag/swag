@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -145,75 +144,59 @@ func (sp *Super) runTimerCheckCmd(id, thread, target, text, checkCmd string, at 
 
 // ---------------------------------------------------------------- oneshot workers
 
-var (
-	oneShotGrace   = 6 * time.Second
-	oneshotMu      sync.Mutex
-	oneshotCancels = map[string]context.CancelFunc{}
-)
+var oneShotGrace = 6 * time.Second
 
-func (sp *Super) isOneShotWorker(name string) bool {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
-	w := sp.st.Workers[name]
-	return w != nil && w.OneShot
+func (w *Worker) cancelHibernateLocked() {
+	if w != nil && w.hibernateTimer != nil {
+		w.hibernateTimer.Stop()
+		w.hibernateTimer = nil
+	}
 }
 
 func (sp *Super) cancelOneShotHibernate(name string) {
-	oneshotMu.Lock()
-	cancel := oneshotCancels[name]
-	delete(oneshotCancels, name)
-	oneshotMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-// scheduleOneShotHibernate stops a worker pane after oneShotGrace unless a
-// `swag send` cancels it first. The worker's Session stays persisted for --resume.
-func (sp *Super) scheduleOneShotHibernate(name string) {
-	if name == "" {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	oneshotMu.Lock()
-	if prev := oneshotCancels[name]; prev != nil {
-		prev()
-	}
-	oneshotCancels[name] = cancel
-	oneshotMu.Unlock()
-
-	go func() {
-		defer func() {
-			oneshotMu.Lock()
-			if cur, ok := oneshotCancels[name]; ok && cur != nil {
-				delete(oneshotCancels, name)
-			}
-			oneshotMu.Unlock()
-			cancel()
-		}()
-		if sleepCtx(ctx, oneShotGrace) != nil {
-			return
-		}
-		sp.mu.Lock()
-		w := sp.st.Workers[name]
-		alive := w != nil && !w.Ended
-		sp.mu.Unlock()
-		if !alive {
-			return
-		}
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer stopCancel()
-		sp.hibernateWorker(stopCtx, name)
-	}()
-}
-
-func (sp *Super) hibernateWorker(ctx context.Context, name string) {
 	sp.mu.Lock()
-	wk := sp.st.Workers[name]
-	if wk == nil || wk.Ended {
+	defer sp.mu.Unlock()
+	sp.st.Workers[name].cancelHibernateLocked()
+}
+
+func (sp *Super) scheduleOneShotHibernate(name string) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	sp.scheduleHibernateLocked(sp.st.Workers[name])
+}
+
+func (sp *Super) scheduleHibernateLocked(w *Worker) {
+	if w == nil || w.Ended || w.hibernating {
+		return
+	}
+	w.cancelHibernateLocked()
+	var timer *time.Timer
+	timer = time.AfterFunc(oneShotGrace, func() {
+		sp.mu.Lock()
+		sp.hibernateIfCurrentLocked(w, timer)
+	})
+	w.hibernateTimer = timer
+}
+
+func (sp *Super) hibernateIfCurrentLocked(w *Worker, timer *time.Timer) {
+	if sp.st.Workers[w.Name] != w || w.Ended || w.hibernateTimer != timer {
 		sp.mu.Unlock()
 		return
 	}
+	w.hibernateTimer = nil
+	if sp.workerHasQueuedTriggerLocked(w.Name) {
+		sp.mu.Unlock()
+		return
+	}
+	w.hibernating = true
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	sp.stopWorkerLocked(ctx, w, true)
+}
+
+// stopWorkerLocked releases sp.mu before starting terminal IO.
+func (sp *Super) stopWorkerLocked(ctx context.Context, wk *Worker, automatic bool) {
+	name := wk.Name
 	paneID, wsID, kind, sess, machine, thread := wk.PaneID, wk.WorkspaceID, wk.Kind, wk.Session, wk.Machine, wk.Thread
 	sp.mu.Unlock()
 
@@ -231,21 +214,27 @@ func (sp *Super) hibernateWorker(ctx context.Context, name string) {
 			sp.s.stopPaneGracefully(ctx, kind, paneID)
 		}
 		if kinds[kind] == "codex" && sess != "" {
-			_ = sp.s.stopCodexTurn(ctx, machine, sess)
+			if err := sp.s.stopCodexTurn(ctx, machine, sess); err != nil {
+				log.Printf("stop %s: interrupt its codex turn: %v", name, err)
+			}
 		}
 		if wsID != "" {
 			_ = sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
 		}
-		sp.s.herdr.ForgetName(name)
 	}
 	sp.mu.Lock()
-	if !wk.Ended {
-		wk.Ended, wk.EndedAt, wk.Status, wk.PaneID = true, time.Now(), "stopped", ""
-		for _, th := range sp.st.Threads {
-			th.Subscribers = remove(th.Subscribers, name)
+	wk.hibernating = false
+	if sp.st.Workers[name] == wk && (!wk.Ended || !automatic) {
+		if sp.s != nil && sp.s.herdr != nil {
+			sp.s.herdr.ForgetName(name)
 		}
-		sp.addEntryLocked("event", thread, name+" 已自动休眠（可 --resume 续跑）", name, "info")
-		sp.changed()
+		wk.Ended, wk.EndedAt, wk.Status, wk.PaneID = true, time.Now(), "stopped", ""
+		sp.retireWorkerTargetsLocked(wk)
+		msg := " 已停止"
+		if automatic {
+			msg = " 已自动休眠（可 --resume 续跑）"
+		}
+		sp.addEntryLocked("event", thread, name+msg, name, "info")
 	}
 	sp.mu.Unlock()
 }

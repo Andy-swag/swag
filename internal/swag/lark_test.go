@@ -336,6 +336,12 @@ func TestLarkCardIncludesDelegateButtonExceptApprovalGates(t *testing.T) {
 		t.Fatalf("approval card must not include delegate button:\n%s", approval)
 	}
 
+	// The policy survives the Hub → node wire format even without a sensitive label.
+	scoped := wireToNotices(noticesToWire([]notice{{text: "确认这条草稿", entryID: "e9104", options: []string{"同意", "再看看"}, approval: true}}))
+	if strings.Contains(larkCard(scoped, ""), `"content":"你决定"`) {
+		t.Fatal("approval metadata must suppress delegation on remote cards")
+	}
+
 	// Single-option card must NOT offer "你决定".
 	single := larkCard([]notice{{
 		text:    "单项确认",

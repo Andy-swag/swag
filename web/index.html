@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#fdf9f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#151114" media="(prefers-color-scheme: dark)">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#fffbfc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1e181f" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Swag">
@@ -14,6 +14,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/workspace.css">
   <script>
     // Apply this device's look before first paint (see 偏好设置).
     try {
@@ -31,9 +32,10 @@
   <form class="login-card" id="login-form">
     <img src="/icon.svg" alt="" class="login-mark">
     <h1>Swag</h1>
-    <p class="muted">手机：扫 hub 终端里的二维码，或在已登录的设备上打开「设备 → 连接手机」。<br>也可以输入配对码或访问令牌。</p>
-    <input id="login-token" type="password" autocomplete="current-password" placeholder="配对码或访问令牌" required>
-    <button class="btn primary block" type="submit">进入</button>
+    <p class="muted">输入配对码或访问令牌，连接你的工作区。</p>
+    <input id="login-token" type="password" autocomplete="current-password" aria-label="配对码或访问令牌" placeholder="配对码或访问令牌" required>
+    <button class="btn primary block" type="submit">连接工作区</button>
+    <small>在已登录设备上打开「设备 → 连接手机」，也可以直接扫描 Hub 终端里的二维码。</small>
     <p class="login-error" id="login-error"></p>
   </form>
 </section>
@@ -52,20 +54,23 @@
       </button>
     </header>
 
-    <nav class="side-nav">
+    <button id="switch-open" type="button" aria-haspopup="dialog" aria-controls="switcher">
+      <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>快速切换<kbd>⇧ ⌘ K</kbd>
+    </button>
+    <nav class="side-nav" aria-label="主导航">
       <a class="nav-item" id="nav-swag" href="#/swag">
-        <span class="nav-ico"><img src="/icon.svg" alt=""></span>
-        <span class="body"><div class="name">和 Swag 对话</div><div class="sub" id="nav-swag-sub">休眠中</div></span>
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.1C3 6.7 7.1 3 12 3s9 3.5 9 8.1c0 4.8-4.3 8.2-9 8.2-1.2 0-2.7-.2-3.6-.6L4 21l1-4.8a7.7 7.7 0 0 1-2-5.1Z"/><path class="spark" d="M12 5.8c.7 3.6 1.8 4.6 5.3 5.3-3.5.7-4.6 1.7-5.3 5.3-.7-3.6-1.8-4.6-5.3-5.3 3.5-.7 4.6-1.7 5.3-5.3Z"/></svg></span>
+        <span class="body"><div class="name">主对话</div><div class="sub" id="nav-swag-sub">休眠中</div></span>
         <span class="nav-right"><span class="count-pill attn" id="nav-pending" hidden></span><span class="dot" id="nav-swag-dot"></span></span>
       </a>
       <a class="nav-item" id="nav-auto" href="#/auto">
-        <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 7h10M4 17h6M18 7h2M14 17h6"/><circle cx="16" cy="7" r="2"/><circle cx="12" cy="17" r="2"/></svg></span>
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.7" y="2.7" width="7" height="7" rx="2.4"/><rect x="14.3" y="14.3" width="7" height="7" rx="2.4"/><path d="M14 6.2h2.7c1.5 0 2.6 1.1 2.6 2.6v1M10 17.8H7.3a2.6 2.6 0 0 1-2.6-2.6v-1"/></svg></span>
         <span class="body"><div class="name">自动化</div><div class="sub" id="nav-auto-sub">收件箱 · 定时 · 接入</div></span>
         <span class="count-pill" id="nav-queue" hidden></span>
       </a>
       <button type="button" class="nav-item nav-btn" id="nav-peers">
-        <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
-        <span class="body"><div class="name">好友协作</div><div class="sub" id="nav-peers-sub">点对点直连 · 兼容 Collie</div></span>
+        <span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9.3" cy="8.1" r="3.8"/><path d="M2.6 19.3c.6-3.2 3.3-5 6.7-5s6 1.8 6.6 5c.1 1-13.4 1-13.3 0ZM16 4.7c3.7.6 4.3 6.2.3 6.9m1.5 3c2.2.6 3.5 2.1 3.9 4.6"/></svg></span>
+        <span class="body"><div class="name">好友协作</div><div class="sub" id="nav-peers-sub">对话与协作权限</div></span>
         <span class="count-pill attn" id="nav-peers-badge" hidden></span>
       </button>
     </nav>
@@ -181,11 +186,11 @@
         <div class="cbox">
           <div class="re-draft" id="re-draft" hidden><span class="re-who">Swag</span><span class="re-t"></span><button type="button" title="不引用了">×</button></div>
           <div class="files" hidden></div>
-          <textarea id="super-input" rows="1" placeholder="告诉 Swag 你要做什么…" enterkeyhint="send"></textarea>
+          <textarea id="super-input" rows="1" placeholder="告诉 Swag 你想完成什么…" enterkeyhint="send"></textarea>
           <div class="cbar">
             <button type="button" class="icon-btn attach" title="添加图片或文件"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
             <div class="chips">
-            <span class="cbar-label" title="Swag 把这条消息里的活派给谁：哪台电脑、哪个 agent、什么模型。Swag 自己用的模型显示在页面顶部">派活</span>
+            <span class="cbar-label" title="Swag 把这条消息里的活派给谁：哪台电脑、哪个 agent、什么模型。Swag 自己用的模型显示在页面顶部">执行配置</span>
             <select id="t-machine" data-pick="chip" data-title="这次在哪台电脑上做" title="这次在哪台电脑上做"></select>
             <select id="t-kind" data-pick="chip" data-title="这次派哪个 agent" title="这次派哪个 agent"></select>
             <select id="t-model" data-pick="chip" data-title="这次用哪个模型" title="这次用哪个模型"></select>
@@ -203,7 +208,7 @@
     <section class="view" id="v-auto" hidden>
       <header class="d-head">
         <button type="button" class="icon-btn back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div class="d-title"><div class="d-name">自动化</div><div class="d-meta muted">Always-on：事件进来，Swag 决定谁去做</div></div>
+        <div class="d-title"><div class="d-name">自动化</div><div class="d-meta muted">跟进任务、安排定时执行与管理记忆</div></div>
       </header>
       <div class="tabs" id="auto-tabs">
         <button data-tab="todos" class="on">待办 <span class="tab-badge blue" id="todo-badge" hidden></span></button>
@@ -219,7 +224,7 @@
     <section class="view" id="v-devices" hidden>
       <header class="d-head">
         <button type="button" class="icon-btn back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <div class="d-title"><div class="d-name">设备</div><div class="d-meta muted">这台 hub 管着哪些电脑，谁能连进来</div></div>
+        <div class="d-title"><div class="d-name">设备</div><div class="d-meta muted">管理运行节点和已授权的访问设备</div></div>
       </header>
       <div class="auto-body" id="devices-body"></div>
     </section>
@@ -524,6 +529,10 @@ setTimeout(function(){
   document.body && document.body.appendChild(d);
 }, 3500);
 </script>
+<dialog id="switcher" aria-label="快速切换">
+  <div class="switch-field"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg><input type="search" role="combobox" aria-label="搜索页面或会话" aria-controls="switch-results" aria-expanded="true" id="switch-filter" placeholder="搜索页面或会话" autocomplete="off"><button type="button" onclick="this.closest('dialog').close()" aria-label="关闭">关闭</button></div>
+  <div role="listbox" aria-label="页面与会话" id="switch-results"></div>
+</dialog>
 <script src="/vendor/xterm.js"></script>
 <script src="/panels.js"></script>
 <script src="/chat_engine.js"></script>
@@ -532,6 +541,17 @@ setTimeout(function(){
 <script src="/topic_lanes.js"></script>
 <script src="/wallpaper.js"></script>
 <script src="/peers.js"></script>
+<dialog id="activity" aria-labelledby="activity-title">
+  <header><h2 id="activity-title">任务动态</h2><button type="button" class="btn ghost" data-close>完成</button></header>
+  <div class="activity-list"></div>
+  <div class="activity-confirm" hidden>
+    <p></p><button type="button" class="btn" data-back>返回</button>
+    <button type="button" class="btn primary" data-commit></button>
+  </div>
+  <div role="status"></div>
+</dialog>
+<script src="/workspace.js"></script>
+<script src="/activity.js"></script>
 <script src="/app.js"></script>
 <script src="/search_timeline.js"></script>
 </body>
