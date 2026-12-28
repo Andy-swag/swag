@@ -33,6 +33,8 @@ type Server struct {
 
 	nodeID string // assigned by the Hub when pairing a node
 
+	activityEpoch string // guarded by sup.mu
+
 	port       int      // hub only: listening port, for addresses
 	publicURLs []string // hub only: addresses given with -url, shown first
 
@@ -389,7 +391,8 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		ch = c
 	}
-	var lastState, lastSuper string
+	var lastState string
+	stream := newActivityStream(r)
 	tick := time.NewTicker(1 * time.Second)
 	defer tick.Stop()
 	beat := time.NewTicker(15 * time.Second)
@@ -398,12 +401,8 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 		// Swag's chat first: it is quick, and a message just sent should
 		// show before the slower look across every computer's sessions.
 		if s.sup != nil {
-			b, _ := json.Marshal(s.superState(r.Context()))
-			if string(b) != lastSuper {
-				lastSuper = string(b)
-				if sse.send("super", b) != nil {
-					return
-				}
+			if stream.send(sse, s.superStateForStream(r.Context(), stream)) != nil {
+				return
 			}
 		}
 		b, _ := json.Marshal(s.state(r.Context()))
@@ -915,7 +914,7 @@ func cors(h http.Handler) http.Handler {
 			hd.Set("Access-Control-Expose-Headers", "X-Swag-Web, X-File-Kind, X-File-Size, X-File-Path, Content-Disposition")
 			if r.Method == http.MethodOptions {
 				hd.Set("Access-Control-Allow-Methods", "GET, POST")
-				hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Last-Event-ID")
 				hd.Set("Access-Control-Max-Age", "600")
 				w.WriteHeader(http.StatusNoContent)
 				return

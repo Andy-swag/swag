@@ -200,7 +200,7 @@ func (sp *Super) memFiles() []*memFile {
 	var out []*memFile
 	root := sp.memDir()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+		if err != nil || !d.Type().IsRegular() || !strings.HasSuffix(p, ".md") {
 			return nil
 		}
 		if f := readMemFile(p); f != nil {

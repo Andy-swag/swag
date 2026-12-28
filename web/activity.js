@@ -7,10 +7,33 @@
   const prompt = dialog.querySelector(".activity-confirm");
   let model, request, pending, busy = false, painted = "";
 
+  const history = new Map();
+  const labels = {spawn:"启动任务",blocked:"曾等待确认",error:"出现异常",done:"收到回报"};
+  const groups = ["需要你处理","进行中","等待中","本轮结束","空闲"];
+  SwagUI.recovered = items => {
+    if (items === null) { history.clear(); dialog.close(); model = null; return; }
+    if (!Array.isArray(items)) return;
+    for (const {id,at,ref,tone} of items) {
+      if (!/^e\d+$/.test(id) || !Object.hasOwn(labels,tone) || !Number.isFinite(Date.parse(at))) continue;
+      const name = /^peer:/.test(ref) ? "好友协作" : /^[\p{L}\p{N}._-]{1,64}$/u.test(ref || "") ? ref : "Swag";
+      history.set(id,{name,at,tone});
+    }
+    while (history.size > 64) history.delete(history.keys().next().value);
+  };
+  function timeline(esc) {
+    if (!history.size) return "";
+    const rows = [...history.values()].map(h => {
+      const time = new Date(h.at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",hour12:false});
+      return `<li><time>${esc(time)}</time><b>${esc(h.name)}</b><span>${labels[h.tone]}</span></li>`;
+    });
+    return `<details class="activity-history"><summary>断线期间 · 补回 ${history.size} 条动态</summary>
+      <ol>${rows.join("")}</ol><button class="btn ghost" data-forget>清除此处记录</button></details>`;
+  }
+
   function details() {
     if (!dialog.open || !model) return;
     const {rows, exceptions, esc} = model;
-    const key = JSON.stringify([rows, exceptions]);
+    const key = JSON.stringify([rows, exceptions, ...history.keys()]);
     if (painted === key) return;
     painted = key;
     const link = pane => pane ? '#/p/' + encodeURIComponent(pane) : "";
@@ -26,16 +49,22 @@
         ${d.can_retry ? '<button class="btn" data-resolve="retry">重新投递</button>' : ""}
         <button class="btn ghost" data-resolve="cancel">取消投递</button>
       </div></section>`);
-    items.push(...rows.map(r => `<a class="activity-row" ${r.pane ? `href="${link(r.pane)}"` : ""}>
-      <h3>${esc(r.name)}<span class="${r.attention ? 'attention' : ''}"><i class="dot ${esc(r.status)}"></i>${esc(r.label)}</span></h3>
+    const bands = groups.map((_,i)=>i === 0 ? items : []);
+    rows.forEach(r => bands[r.group].push(`<a class="activity-row" data-worker="${esc(r.key)}" ${r.pane ? `href="${link(r.pane)}"` : ""}>
+      <h3>${esc(r.name)}<span class="${r.group === 0 ? 'attention' : ''}"><i class="dot ${esc(r.status)}"></i>${esc(r.label)}</span></h3>
       <small>${esc(r.machine)} · ${esc(r.kind)}</small>
       ${r.detail ? `<p>${esc(r.detail)}</p>` : ""}</a>`));
     if (pending && !exceptions.some(d => d.id === pending.id && (pending.action !== "retry" || d.can_retry))) reset();
     const focus = document.activeElement;
     const id = focus?.closest("[data-receipt]")?.dataset.receipt;
-    const pos = list.scrollTop;
-    list.innerHTML = items.join("") || "<p>当前没有进行中的任务。</p>";
+    const pos = list.scrollTop, expanded = list.querySelector("details")?.open;
+    const sections = bands.map((cards,i) => !cards.length ? "" :
+      `<section class="activity-group"><h4>${groups[i]}<span>${cards.length}</span></h4>${cards.join("")}</section>`);
+    list.innerHTML = sections.join("") + timeline(esc) || "<p>当前没有进行中的任务。</p>";
+    if (expanded && history.size) list.querySelector("details").open = true;
     list.scrollTop = pos;
+    if (focus?.dataset.worker) [...list.querySelectorAll("[data-worker]")].find(a=>a.dataset.worker===focus.dataset.worker)?.focus({preventScroll:true});
+    if (focus?.matches("summary,[data-forget]")) list.querySelector(focus.matches("summary") ? "summary" : "[data-forget]")?.focus({preventScroll:true});
     if (id) [...list.querySelectorAll("button")].find(b=>b.dataset.resolve===focus.dataset.resolve && b.closest("[data-receipt]").dataset.receipt===id)?.focus({preventScroll:true});
     list.inert = !!pending || busy;
   }
@@ -70,6 +99,12 @@
   dialog.onclick = e => {
     if (e.target.closest("a[href],[data-close]")) return dialog.close();
     if (busy) return;
+    if (e.target.closest("[data-forget]")) {
+      history.clear();
+      model.refresh();
+      dialog.querySelector("[data-close]").focus();
+      return;
+    }
     if (e.target.closest("[data-back]")) return reset();
     if (e.target.closest("[data-commit]") && pending) return resolve(pending.id,pending.action);
     const btn = e.target.closest("[data-resolve]");
@@ -94,21 +129,29 @@
     details();
   });
 
-  SwagUI.activity = (active, exceptions, {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL}) => {
+  SwagUI.activity = (active, exceptions, {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL,machines,refresh}) => {
     request = api;
+    const paneFor = (w,name) => {
+      return SwagList.matches(w, w.pane_id && find(w.pane_id), name) ? w.pane_id : "";
+    };
     const rows = active.map(w=>{
-      const pane=w.pane_id, agent=pane && find(pane);
-      const status=workerStatus(w) || "unknown";
-      return {pane:agent && agent.name!==w.name ? "" : pane, name:w.name, status, label:STATUS_LABEL[status]||"待更新",
-        kind:KIND_LABEL[w.kind]||w.kind, machine:machineName(w.machine), detail:(w.last_report||w.note||w.task||"").slice(0,240),
-        attention:["blocked","failed","gone"].includes(status)};
-    }).sort((a,b)=>Number(b.attention)-Number(a.attention));
-    model={rows,exceptions,esc};
+      const offline = w.machine && machines?.some(m=>m.id === w.machine && !m.local && m.online === false);
+      const status = offline ? "offline" : workerStatus(w) || "unknown";
+      const group = ["blocked","failed","error","gone"].includes(status) ? 0 :
+        ["working","starting"].includes(status) ? 1 : status === "done" ? 3 : status === "idle" ? 4 : 2;
+      return {key:JSON.stringify([w.name,w.created_at]),pane:offline ? "" : paneFor(w,w.name),name:w.name,status,group,
+        label:offline ? "设备离线" : status === "error" ? "出错了" : status === "unknown" ? "等待更新" : STATUS_LABEL[status] || "待更新",
+        kind:KIND_LABEL[w.kind]||w.kind,machine:machineName(w.machine),detail:(w.last_report||w.note||w.task||"").slice(0,240)};
+    }).sort((a,b)=>a.group-b.group);
+    exceptions = exceptions.map(d=>({...d,pane_id:paneFor(d,d.worker)}));
+    model = {rows,exceptions,esc,refresh};
     details();
-    if (!rows.length && !exceptions.length) return "";
-    const action=exceptions.length ? `${exceptions.length} 项投递待核实` : `任务 ${rows.length}`;
-    const more=`<button type="button" class="crew-open${exceptions.length ? ' attention' : ''}" data-activity aria-haspopup="dialog" aria-controls="activity">${action}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>`;
+    if (!rows.length && !exceptions.length && !history.size) return "";
+    const need = rows.filter(r=>r.group === 0).length;
+    const action = exceptions.length ? `${exceptions.length} 项投递待核实` : need ? `${need} 项需处理` : rows.length ? `任务 ${rows.length}` : "任务动态";
+    const missed = history.size ? `<span class="crew-catchup">补回 ${history.size}</span>` : "";
+    const more = `<button type="button" class="crew-open${exceptions.length || need ? ' attention' : ''}" data-activity aria-haspopup="dialog" aria-controls="activity">${action}${missed}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>`;
     return more+rows.map(r=>`<a class="chip" ${r.pane ? `href="#/p/${encodeURIComponent(r.pane)}"` : ""} title="${esc(r.machine)} · ${esc(r.kind)} · ${esc(r.label)}">
-      <span class="dot ${esc(r.status)}"></span>${esc(r.name)}<span class="k">${esc(r.attention?r.label:r.machine)}</span></a>`).join("");
+      <span class="dot ${esc(r.status)}"></span>${esc(r.name)}<span class="k">${esc(r.group === 0 || r.group === 2 ? r.label : r.machine)}</span></a>`).join("");
   };
 })();

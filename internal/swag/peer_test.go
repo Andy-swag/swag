@@ -473,6 +473,10 @@ func TestPeerScopeApprovalAndPairingIsolation(t *testing.T) {
 	}
 	submit(draft, http.StatusForbidden)
 	card := sp.st.Entries[len(sp.st.Entries)-1]
+	pre := sp.approvals.byEnt[card.ID].preview
+	if pre == nil || pre.Name != p.Name || pre.Target != p.ID || pre.Body != draft.Body || !pre.InText {
+		t.Fatal("peer approval did not expose the bound draft and paired recipient")
+	}
 	srv.applyQuickReply(card.ID, "取消")
 	if pm.outboxPendingForPeer(p.ID) != 0 {
 		t.Fatal("ordinary chat or cancel should never authorize a send")

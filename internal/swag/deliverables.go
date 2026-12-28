@@ -301,10 +301,14 @@ func extractMarkedDeliverables(text, fallbackTitle, source string, at time.Time)
 }
 
 func (sp *Super) collectDeliverables() []DeliverableItem {
+	return sp.collectDeliverablesFrom(sp.memFiles())
+}
+
+func (sp *Super) collectDeliverablesFrom(files []*memFile) []DeliverableItem {
 	var out []DeliverableItem
 	byURLIdx := map[string]int{}
 
-	for _, f := range sp.memFiles() {
+	for _, f := range files {
 		if strings.HasPrefix(f.Name, "notes/weekly") && strings.HasSuffix(f.Name, ".md") {
 			for _, d := range extractMarkedDeliverables(f.Text, taskDoneTitle(f.Name, f.Text), f.Name, f.Mod) {
 				if d.Week == "" {

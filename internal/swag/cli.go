@@ -176,6 +176,7 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	appAct := fs.String("approval-action", "", "bind an approval action namespace to this reply")
 	appTgt := fs.String("approval-target", "", "bind an approval target to this reply")
 	appSHA := fs.String("approval-sha256", "", "bind a payload sha256 to this reply")
+	appBody := fs.String("approval-body-file", "", "preview and bind the UTF-8 draft in this file (same digest as approve-human --body-file)")
 	appOpt := fs.String("approve-option", "", "option label that activates the approval token")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -200,6 +201,21 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	}
 	if strings.TrimSpace(*suggest) != "" {
 		body["suggest"] = *suggest
+	}
+	if *appBody != "" {
+		if *appAct == "" || *appTgt == "" {
+			return nil, fmt.Errorf("--approval-body-file requires --approval-action and --approval-target")
+		}
+		draft, err := readApprovalBody(*appBody)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256HexString(draft)
+		if *appSHA != "" && !strings.EqualFold(strings.TrimSpace(*appSHA), digest) {
+			return nil, fmt.Errorf("--approval-body-file does not match --approval-sha256")
+		}
+		*appSHA = digest
+		body["approval_body"] = draft
 	}
 	if *appAct != "" {
 		body["approval_action"] = *appAct

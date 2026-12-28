@@ -22,13 +22,14 @@ type workerDelivery struct {
 }
 
 type workerDeliveryView struct {
-	ID         string    `json:"id"`
-	Worker     string    `json:"worker"`
-	PaneID     string    `json:"pane_id"`
-	TriggerIDs []string  `json:"trigger_ids"`
-	At         time.Time `json:"at"`
-	CanRetry   bool      `json:"can_retry"`
-	Reason     string    `json:"reason"`
+	ID          string    `json:"id"`
+	Worker      string    `json:"worker"`
+	PaneID      string    `json:"pane_id"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	TriggerIDs  []string  `json:"trigger_ids"`
+	At          time.Time `json:"at"`
+	CanRetry    bool      `json:"can_retry"`
+	Reason      string    `json:"reason"`
 }
 
 const workerWaitingNote = "首单或消息未投递，正在等待会话与持久化存储就绪"
@@ -64,7 +65,7 @@ func (sp *Super) pendingWorkerDeliveriesLocked() []workerDeliveryView {
 		if reason == "" {
 			reason = "正在核对终端收据，核对前不会再次投递"
 		}
-		out = append(out, workerDeliveryView{ID: k.ID, Worker: k.Worker, PaneID: k.PaneID, TriggerIDs: k.TriggerIDs, At: k.At, Reason: reason, CanRetry: !d.busy && d.checked && sp.canRetryDeliveryLocked(d)})
+		out = append(out, workerDeliveryView{ID: k.ID, Worker: k.Worker, PaneID: k.PaneID, WorkspaceID: k.WorkspaceID, TriggerIDs: k.TriggerIDs, At: k.At, Reason: reason, CanRetry: !d.busy && d.checked && sp.canRetryDeliveryLocked(d)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out

@@ -492,6 +492,7 @@
     const body = drawer.el.querySelector("#td-body");
     const atBottom = scrollBottom || (body.scrollHeight - body.scrollTop - body.clientHeight <= 48);
     const esc = ctx.esc;
+    const pending = new Map(ctx.activePending().map(p => [p.id,p]));
     const html = items.map((e) => {
       const k = esc("td:" + (e.id || e.at));
       const at = +new Date(e.at) || 0;
@@ -510,7 +511,7 @@
           <div class="msg assistant" data-id="${esc(e.id || "")}">
             <div class="td-msg-content">${ctx.md(e.text)}${ctx.imagesIn(e.text)}</div>
             ${foldBtn}
-            ${open && ctx.activePending().some(p => p.id === e.id) ? SwagUI.choices(e, esc, false, true) : ""}
+            ${open && pending.has(e.id) ? SwagApproval.preview(pending.get(e.id), esc) + SwagUI.choices(e, esc, false, true) : ""}
             <div class="td-foot">${tStr}</div>
           </div></div>`;
       }
@@ -542,14 +543,18 @@
     applyWide();
   }
 
-  function syncAppBadge(count) {
+  let lastBadge;
+  function syncAppBadge(count, updateTitle = true) {
     const n = Math.max(0, +count || 0);
     const wantTitle = n > 0 ? `(${n}) Swag` : "Swag";
-    if (document.title !== wantTitle) document.title = wantTitle;
+    if (updateTitle && document.title !== wantTitle) document.title = wantTitle;
+    if (lastBadge === n) return;
+    lastBadge = n;
+    const retry = () => { if (lastBadge === n) lastBadge = undefined; };
     try {
-      if (n > 0 && typeof navigator.setAppBadge === "function") navigator.setAppBadge(n).catch?.(() => {});
-      else if (n === 0 && typeof navigator.clearAppBadge === "function") navigator.clearAppBadge().catch?.(() => {});
-    } catch {}
+      if (n > 0 && typeof navigator.setAppBadge === "function") navigator.setAppBadge(n)?.catch(retry);
+      else if (n === 0 && typeof navigator.clearAppBadge === "function") navigator.clearAppBadge()?.catch(retry);
+    } catch { retry(); }
   }
 
   function fileChipLabel(rawPath, escapedFull) {

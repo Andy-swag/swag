@@ -10,9 +10,11 @@ Executable map of Swag's core capabilities, boundaries, and verification command
 | **Unified Agent Launch & Pre-Trust** | `server.go` (`startAgentWithProfile`), `trust.go` (`trustAgyFolder`, `trustClaudeBypass`) | `web/app.js` (`#t-model`, `#d-head`) | `TestArchSingleAgentStartPath` · `trust_test.go` |
 | **Timers (Machine / Group / Role)** | `store.go` (`Timer`), `super.go` (`tick`), `superapi.go` (`superAddTimer`) | `web/app.js` (`#timer-form`) | `swag timer ls` |
 | **Main chat and pending decisions** | `conversation.go`, `conversation_api.go`, `msg_lifecycle.go` | `web/workspace.js`, `web/chat_engine.js` | `TestConversation`, `TestPending` |
-| **Scoped outbound approval and fixed replies** | `approvals.go`, `peer_approval.go` | `web/peers.js`, `web/panels.js` | `TestApproval`, `TestPeerScopeApprovalAndPairingIsolation` |
+| **Scoped outbound approval and fixed replies** | `approvals.go`, `peer_approval.go`, `approval_preview.go` | `web/peers.js`, `web/panels.js`, `web/approval-preview.js` | `TestApproval`, `TestPeerScopeApprovalAndPairingIsolation` |
 | **Router and worker recovery** | `router_lifecycle.go`, `worker_launch.go` | `web/workspace.js` | `TestRouterRecovery`, `TestWorkerLaunch`, `TestReusedWorkerName` |
 | **Worker delivery receipts** | `worker_delivery.go`, `worker_receipt.go` | `web/activity.js` | `TestWorkerDelivery` |
+| **Short reconnects and actionable alerts** | `activity_stream.go`, `superapi.go` | `web/attention.js`, `web/activity.js`, `web/session-list.js` | `TestActivityResume`, `node --test scripts/attention.test.cjs` |
+| **Shared dependencies across tasks and todos** | `todos.go`, `todo_blockers.go` | `web/todo-groups.js`, `web/panels.js` | `TestTodosSharedBlockersAcrossTasks`, `TestTodoBlockersRequireAnOpenDependency` |
 | **Inbound Lark messages** | `lark_inbox.go`, `lark_consumer.go`, `lark_im_bridge.go`, `lark_callback.go` | `web/app.js` | `TestLarkConsumer`, `TestLarkDMInbox`, `TestLarkInbound`, `TestLarkDirectReply` |
 | **Offline edits and conflict resolution** | `memory_sync.go`, `memory_conflict.go` | `web/workspace.js` | `TestMemoryOfflineRecoveryAndConcurrentEdit` |
 | **Remote Dream & Memory Mirror** | `dream.go`, `dream_sync.go`, `sync.go` | `web/app.js` (`data-act="sync-mirror"`, `#x-dream-pin`) | `TestDirMirrorSyncAndPrune` · `ls ~/.swag/memory-mirror/` |

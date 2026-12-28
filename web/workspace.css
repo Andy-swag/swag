@@ -390,17 +390,18 @@ html:not([data-wp="1"]) #v-swag .chatbg {
 #activity {width:min(510px,95vw);padding:0;max-height:min(80dvh,740px);border:1px solid var(--line-2);background:var(--bg);color:var(--fg);border-radius:22px;box-shadow:var(--shadow-lg)}
 #activity[open] {display:flex;flex-direction:column;overflow:hidden}
 #activity header {display:flex;align-items:center;justify-content:space-between;padding:14px 12px 14px 22px;border-bottom:1px solid var(--line)}
+#activity :is(h2,h3,h4),#activity .activity-row p {margin:0}
 #activity h2 {font-size:17px;letter-spacing:-.02em}
 .activity-list {overflow:auto;overscroll-behavior:contain;padding:7px 10px}
 .activity-row,.receipt {padding:15px 13px;display:block;border-radius:14px;overflow-wrap:anywhere;text-decoration:none}
 .activity-row[href]:hover {background:var(--bg-2)}
-#activity h3 {display:flex;justify-content:space-between;align-items:center;gap:16px;font:600 15px/1.5 var(--sans)}
+#activity h3 {display:flex;overflow-wrap:anywhere;justify-content:space-between;align-items:center;gap:16px;font:600 15px/1.5 var(--sans)}
 #activity h3 span {display:inline-flex;flex:none;gap:6px;align-items:center;font-size:12px;font-weight:500;color:var(--fg-2)}
 #activity small {display:block;margin:4px 0;color:var(--fg-3);font-size:12.5px}
 #activity p,#activity [role=status] {font-size:14px;line-height:1.6;color:var(--fg-2)}
 .activity-row p {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .receipt {background:var(--attn-soft);margin:4px 0 8px}
-#activity .receipt h3 span,#activity .attention {color:var(--attn)}
+#activity .receipt h3 span,#activity h3 .attention {color:var(--attn)}
 .receipt p,.activity-confirm p {margin:6px 0 10px}
 .receipt code {user-select:all;display:block;font:12px/1.5 var(--mono);color:var(--fg-2);margin-bottom:12px}
 .receipt [data-receipt] {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -414,3 +415,18 @@ html:not([data-wp="1"]) #v-swag .chatbg {
   .crew-open {min-height:32px}
   #v-swag .d-head {background:var(--petals) 65% 0 / 86px auto no-repeat,var(--silk)}
 }
+
+/* Group live work separately from the read-only reconnect summary. */
+.crew-catchup {font-weight:500;padding-left:5px;border-left:1px solid var(--tint-line)}
+.activity-group + .activity-group {border-top:1px solid var(--line)}
+.activity-group h4,.activity-history summary {font:600 13px/1.5 var(--sans);color:var(--fg-2);padding:12px 13px 4px}
+.activity-group:has(.attention,.receipt) h4 {color:var(--attn)}
+.activity-group h4 span {margin-left:6px;font-weight:400;color:var(--fg-3);font-variant-numeric:tabular-nums}
+.activity-group .activity-row {padding-block:10px}
+.activity-history {background:var(--soft);border-radius:13px;margin:8px 0}
+.activity-history summary {cursor:pointer;padding-block:12px;color:var(--accent)}
+.activity-history ol {padding:0 14px;margin:0}
+.activity-history li {display:grid;grid-template-columns:auto 1fr auto;gap:12px;color:var(--fg-2);font:13px/1.6 var(--sans);padding:5px 0;overflow-wrap:anywhere}
+.activity-history time {font-variant-numeric:tabular-nums;color:var(--fg-3)}
+.activity-history b {font-weight:500;color:var(--fg)}
+.activity-history button {margin:4px 3px;font-size:12px}

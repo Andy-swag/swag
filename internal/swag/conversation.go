@@ -66,6 +66,12 @@ func (sp *Super) replyWithApproval(thread, text, reID string, options []string, 
 		thread = mainThread
 	}
 	opts := cleanOptions(options)
+	if sc.Action != "" && sc.Body == "" && sc.peer == nil {
+		sc.Body = matchApprovalBody(text, sc.PayloadSHA256)
+		sc.inText = sc.Body != ""
+	} else if sc.Action != "" {
+		sc.inText = sc.peer != nil || strings.Contains(text, sc.Body)
+	}
 
 	sp.mu.Lock()
 	limit := sp.st.Settings.ReplyChars
@@ -98,14 +104,15 @@ const (
 // PendingItem is one Swag message in chat:main (--opt or --check) that still
 // awaits the human's answer, acknowledgement or dismissal.
 type PendingItem struct {
-	Quiet      bool      `json:"quiet,omitempty"`
-	Approval   bool      `json:"approval,omitempty"`
-	NoDelegate bool      `json:"no_delegate,omitempty"`
-	ID         string    `json:"id"`
-	At         time.Time `json:"at"`
-	Summary    string    `json:"summary"`
-	Options    []string  `json:"options,omitempty"`
-	Check      bool      `json:"check,omitempty"`
+	Preview    *approvalPreview `json:"approval_preview,omitempty"`
+	Quiet      bool             `json:"quiet,omitempty"`
+	Approval   bool             `json:"approval,omitempty"`
+	NoDelegate bool             `json:"no_delegate,omitempty"`
+	ID         string           `json:"id"`
+	At         time.Time        `json:"at"`
+	Summary    string           `json:"summary"`
+	Options    []string         `json:"options,omitempty"`
+	Check      bool             `json:"check,omitempty"`
 }
 
 // Only history is windowed. Unanswered cards live until an explicit reply,
@@ -143,13 +150,21 @@ func (sp *Super) pendingLocked(now time.Time) []PendingItem {
 		}
 		rec := sp.ensureApprovalsLocked().byEnt[e.ID]
 		approval := e.Approval || rec != nil
+		if rec != nil && rec.preview != nil && !now.Before(rec.ExpiresAt) {
+			rec.Status = "expired"
+			_ = sp.persistApprovalLocked(rec)
+		}
 		if approval && (rec == nil || rec.Status != "pending" || !now.Before(rec.ExpiresAt)) {
 			continue
 		}
 		quiet := !approval && (e.At.IsZero() || now.Sub(e.At) >= pendingReminderAge)
+		var preview *approvalPreview
+		if rec != nil {
+			preview = rec.preview
+		}
 		out = append(out, PendingItem{
 			ID: e.ID, At: e.At, Summary: pendingSummary(e.Text, opts), Options: opts, Check: e.Check,
-			Approval: approval, NoDelegate: approval || !allowedDelegation(e), Quiet: quiet,
+			Approval: approval, Preview: preview, NoDelegate: approval || !allowedDelegation(e), Quiet: quiet,
 		})
 	}
 	return out

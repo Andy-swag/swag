@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -21,6 +22,7 @@ var (
 // approvalToken binds a human quick-reply confirmation in Swag chat to a single
 // one-time outbound plugin action (e.g. plugin:feishu-user-sender:reply).
 type approvalToken struct {
+	preview       *approvalPreview
 	Token         string
 	EntryID       string
 	Action        string
@@ -39,6 +41,9 @@ type approvalScope struct {
 	Target        string `json:"approval_target"`
 	PayloadSHA256 string `json:"approval_sha256"`
 	ApproveOption string `json:"approve_option"`
+	Body          string `json:"approval_body,omitempty"`
+	peer          *approvalPreview
+	inText        bool
 }
 
 type approvalStore struct {
@@ -72,18 +77,28 @@ func (sp *Super) ensureApprovalsLocked() *approvalStore {
 		created_at INTEGER NOT NULL,
 		activated_at INTEGER NOT NULL,
 		consumed_at INTEGER NOT NULL,
-		expires_at INTEGER NOT NULL
+		expires_at INTEGER NOT NULL,
+		preview TEXT
 	)`)
-	rows, err := sp.db.Query(`SELECT token, entry_id, action, target, payload_sha256, approve_option, status, created_at, activated_at, consumed_at, expires_at FROM approval_tokens`)
+	var previewColumn int
+	if err := sp.db.QueryRow(`SELECT count(*) FROM pragma_table_info('approval_tokens') WHERE name='preview'`).Scan(&previewColumn); err == nil && previewColumn == 0 {
+		if _, err := sp.db.Exec(`ALTER TABLE approval_tokens ADD COLUMN preview TEXT`); err != nil {
+			sp.approvals.loaded = false
+			return sp.approvals
+		}
+	}
+	now := time.Now()
+	_, _ = sp.db.Exec(`UPDATE approval_tokens SET preview=NULL WHERE preview IS NOT NULL AND expires_at <= ?`, now.Unix())
+	rows, err := sp.db.Query(`SELECT token, entry_id, action, target, payload_sha256, approve_option, status, created_at, activated_at, consumed_at, expires_at, coalesce(preview,'') FROM approval_tokens`)
 	if err != nil {
 		return sp.approvals
 	}
 	defer rows.Close()
-	now := time.Now()
 	for rows.Next() {
 		var rec approvalToken
+		var preview string
 		var cAt, aAt, uAt, eAt int64
-		if err := rows.Scan(&rec.Token, &rec.EntryID, &rec.Action, &rec.Target, &rec.PayloadSHA256, &rec.ApproveOption, &rec.Status, &cAt, &aAt, &uAt, &eAt); err != nil {
+		if err := rows.Scan(&rec.Token, &rec.EntryID, &rec.Action, &rec.Target, &rec.PayloadSHA256, &rec.ApproveOption, &rec.Status, &cAt, &aAt, &uAt, &eAt, &preview); err != nil {
 			continue
 		}
 		// Grants from past chat turns were never bound to an approval card.
@@ -100,6 +115,12 @@ func (sp *Super) ensureApprovalsLocked() *approvalStore {
 		rec.ExpiresAt = time.Unix(eAt, 0)
 		if now.After(rec.ExpiresAt) && (rec.Status == "pending" || rec.Status == "active") {
 			rec.Status = "expired"
+		}
+		if rec.Status == "pending" && preview != "" {
+			var p approvalPreview
+			if json.Unmarshal([]byte(preview), &p) == nil {
+				rec.preview = &p
+			}
 		}
 		cp := rec
 		sp.approvals.byTok[cp.Token] = &cp
@@ -121,11 +142,22 @@ func (sp *Super) persistApprovalLocked(rec *approvalToken) error {
 	if !rec.ConsumedAt.IsZero() {
 		uAt = rec.ConsumedAt.Unix()
 	}
+	var preview any
+	if rec.Status == "pending" && rec.preview != nil {
+		b, err := json.Marshal(rec.preview)
+		if err != nil {
+			return err
+		}
+		preview = string(b)
+	}
 	_, err := sp.db.Exec(`INSERT OR REPLACE INTO approval_tokens
-		(token, entry_id, action, target, payload_sha256, approve_option, status, created_at, activated_at, consumed_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(token, entry_id, action, target, payload_sha256, approve_option, status, created_at, activated_at, consumed_at, expires_at, preview)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.Token, rec.EntryID, rec.Action, rec.Target, rec.PayloadSHA256, rec.ApproveOption, rec.Status,
-		rec.CreatedAt.Unix(), aAt, uAt, rec.ExpiresAt.Unix())
+		rec.CreatedAt.Unix(), aAt, uAt, rec.ExpiresAt.Unix(), preview)
+	if err == nil && rec.Status != "pending" {
+		rec.preview = nil
+	}
 	return err
 }
 
@@ -152,7 +184,7 @@ func normalizeApprovalScope(sc approvalScope, options []string) (approvalScope, 
 	sc.Target = strings.TrimSpace(sc.Target)
 	sc.PayloadSHA256 = strings.ToLower(strings.TrimSpace(sc.PayloadSHA256))
 	sc.ApproveOption = strings.TrimSpace(sc.ApproveOption)
-	if sc.Action == "" && sc.Target == "" && sc.PayloadSHA256 == "" {
+	if sc.Action == "" && sc.Target == "" && sc.PayloadSHA256 == "" && sc.Body == "" {
 		return approvalScope{}, nil
 	}
 	if !approvalActionRe.MatchString(sc.Action) {
@@ -163,6 +195,9 @@ func normalizeApprovalScope(sc approvalScope, options []string) (approvalScope, 
 	}
 	if !approvalSHA256Re.MatchString(sc.PayloadSHA256) {
 		return approvalScope{}, errors.New("invalid approval_sha256")
+	}
+	if sc.Body != "" && (!validPreviewBody(sc.Body) || sha256HexString(sc.Body) != sc.PayloadSHA256) {
+		return approvalScope{}, errors.New("预览正文无效或与外发摘要不匹配，未生成审批卡")
 	}
 	if len(options) == 0 {
 		return approvalScope{}, errors.New("approval requires at least one --opt choice")
@@ -200,6 +235,7 @@ func (sp *Super) issueApprovalForEntryLocked(entryID string, sc approvalScope) e
 	st := sp.ensureApprovalsLocked()
 	now := time.Now()
 	rec := &approvalToken{
+		preview:       sp.approvalPreviewLocked(sc),
 		Token:         newApprovalTokenString(),
 		EntryID:       entryID,
 		Action:        sc.Action,
@@ -367,7 +403,7 @@ func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"ok":    false,
 			"code":  "approval_required",
-			"error": "没有与操作、收件人和正文匹配的有效确认。请用 swag reply --approval-action、--approval-target、--approval-sha256 和 --opt 发起确认卡，等待主人点选后再发送。",
+			"error": "没有与操作、收件人和正文匹配的有效确认。请用 swag reply --approval-action、--approval-target、--approval-body-file（或 --approval-sha256）和 --opt 发起确认卡，等待主人点选后再发送。",
 		})
 		return
 	}

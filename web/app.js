@@ -253,10 +253,12 @@
     t.textContent = msg;
     $("#toasts").append(t);
     setTimeout(() => t.remove(), kind === "attn" ? 5000 : 2600);
+    return t;
   }
 
   // ───────────────────────────── auth
   function showLogin() {
+    attention.reset(); feed.stop(true); SwagUI.recovered(null);
     $("#app").hidden = true;
     $("#login").hidden = false;
     setTimeout(() => $("#login-token").focus(), 50);
@@ -318,7 +320,7 @@
   function setLocalState(next) { localState = next; state = mergedState(); }
   function remoteChanged() {
     const m = mergedState();
-    notifyTransitions(m);
+    attention.panes(m.agents, superAsks);
     state = m;
     renderSide();
     if (view === "pane") renderHead();
@@ -328,66 +330,68 @@
     if (!r) { r = { state: tagState({}, h, false) }; remote.set(h.key, r); }
     r.es?.close();
     const es = r.es = openES("/api/events", h);
-    let gone;
     es.addEventListener("state", (e) => {
-      clearTimeout(gone);
+      if (r.es !== es) return;
+      clearTimeout(r.gone); r.gone = null;
       r.online = true; r.raw = JSON.parse(e.data);
       r.state = tagState(r.raw, h, true);
       remoteChanged();
     });
     es.onerror = () => {
       // A blip reconnects by itself; only a hub that stays away goes grey.
-      clearTimeout(gone);
-      gone = setTimeout(() => { r.online = false; r.state = tagState({ ...(r.raw || {}), agents: [], shells: [] }, h, false); remoteChanged(); }, 8000);
+      if (r.es !== es) return;
+      r.gone ||= setTimeout(() => { r.online = false; r.state = tagState({ ...(r.raw || {}), agents: [], shells: [] }, h, false); remoteChanged(); }, 8000);
       if (es.readyState === EventSource.CLOSED && r.es === es) setTimeout(() => { if (r.es === es) connectHub(h); }, 5000);
     };
   }
   async function loadHubs() {
     try { hubs = (await api("/api/hubs")).hubs || []; } catch { return; }
-    for (const [k, r] of remote) if (!hubs.some((h) => h.key === k)) { r.es?.close(); remote.delete(k); }
+    for (const [k, r] of remote) if (!hubs.some((h) => h.key === k)) { clearTimeout(r.gone); r.es?.close(); r.es = null; remote.delete(k); }
     for (const h of hubs) if (!remote.get(h.key)?.es || remote.get(h.key).url !== h.url) { connectHub(h); remote.get(h.key).url = h.url; }
     state = mergedState();
     renderSide();
   }
   let sup = { router: { status: "asleep" }, entries: [], workers: [], queued: 0 };
-  let prevStatus = new Map();
   let view = null;     // "swag" | "auto" | "pane" | null
   let current = null;  // pane id when view === "pane"
 
-  function connect() {
-    const ev = new EventSource("/api/events");
-    ev.addEventListener("super", (e) => {
-      sup = normSup(JSON.parse(e.data));
+  const attention = SwagAttention.create({
+    title, toast, enabled: () => prefs.notify(), current: () => view === "pane" ? current : null,
+    inChat: () => view === "swag" || (view === "auto" && autoTab === "todos"),
+    canFinish: a => a.name !== ROUTER && !sup.workers.some(w=>!w.ended && SwagList.matches(w,a)),
+    openCard(id) {
+      if (view === "swag") return jumpToEntry(id);
+      window.addEventListener("hashchange", () => {
+        if (view === "swag" && activePending(true).some(p => p.id === id)) jumpToEntry(id);
+      }, {once:true});
+      location.hash = "#/swag";
+    }
+  });
+  const feed = SwagAttention.stream({
+    connected: on => { $("#conn").className = on ? "conn on" : "conn off"; },
+    check: () => api("/api/session"),
+    snapshot(data) {
+      sup = normSup(data);
+      SwagUI.recovered(sup.catchup);
+      if (sup.hasPending) {
+        attention.cards(sup.pending);
+        if (view === "auto" && autoTab === "todos") $("#auto-body")._syncTodos?.(sup.pending);
+      }
       renderSide();
       if (view === "swag") renderSuper();
-    });
-    ev.addEventListener("state", (e) => {
-      localState = JSON.parse(e.data);
-      const next = mergedState();
-      notifyTransitions(next);
-      state = next;
+    },
+    state(data) {
+      setLocalState(data);
+      attention.panes(state.agents, superAsks);
+      if (view === "auto" && autoTab === "todos") $("#auto-body")._syncTodos?.();
       renderSide();
       if (view === "pane") renderHead();
       if (view === "swag") renderSuper();
-    });
-    ev.onopen = () => $("#conn").className = "conn on";
-    ev.onerror = async () => {
-      $("#conn").className = "conn off";
-      try { await api("/api/session"); } catch {}
-      // A restart can answer with an error status, which closes the stream
-      // for good; open a new one or the page silently goes stale.
-      if (ev.readyState === EventSource.CLOSED && liveEv === ev) setTimeout(() => { if (liveEv === ev) connect(); }, 2000);
-    };
-    liveEv = ev;
-  }
-  let liveEv = null;
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && liveEv?.readyState === EventSource.CLOSED) connect();
+    }
   });
-  window.SwagSuggest?.initPWASuspend?.({
-    suspend() { if (liveEv) { liveEv.close(); $("#conn").className = "conn off"; } },
-    resume() { if (!liveEv || liveEv.readyState === EventSource.CLOSED) connect(); },
-  });
+  const resumeFeed = () => { if (!document.hidden && !$("#app").hidden) feed.connect(); };
+  document.addEventListener("visibilitychange", resumeFeed);
+  window.SwagSuggest?.initPWASuspend?.({suspend: () => feed.stop(), resume: resumeFeed});
 
   // A finished agent you have open here has been seen: the hub then shows
   // it as idle everywhere (herdr itself only counts its own terminal).
@@ -398,29 +402,6 @@
     api("/api/seen", { body: { pane: v.pane_id } }).catch(() => {});
   }
   document.addEventListener("visibilitychange", () => { if (view === "pane" && find(current)) markSeen(find(current)); });
-
-  function notifyTransitions(next) {
-    for (const a of next.agents) {
-      const before = prevStatus.get(a.pane_id);
-      if (before && before !== a.status) {
-        if (a.status === "blocked") ping(`${title(a)} 需要你确认`, a, "attn");
-        else if (before === "working" && (a.status === "done" || a.status === "idle") && !isWorker(a.name) && a.name !== ROUTER) {
-          ping(`${title(a)} 完成了`, a);
-        }
-      }
-    }
-    prevStatus = new Map(next.agents.map((a) => [a.pane_id, a.status]));
-  }
-
-  function ping(msg, a, kind) {
-    if (a.pane_id !== current || document.hidden) {
-      toast(msg, kind);
-      if (document.hidden && prefs.notify() && "Notification" in window && Notification.permission === "granted") {
-        const n = new Notification("Swag", { body: msg, icon: "/icon.svg", tag: a.pane_id });
-        n.onclick = () => { focus(); location.hash = "#/p/" + encodeURIComponent(a.pane_id); };
-      }
-    }
-  }
 
   // Tell the hub a page of Swag is in front of you: it holds back
   // notifications while you can see them here.
@@ -459,7 +440,7 @@
   const paneOf = (name) => state.agents.find((a) => a.name === name)?.pane_id;
   // A worker's status as the sidebar shows it (which knows when it waits on
   // background work), else as Swag last saw it.
-  const workerStatus = (w) => (!w.ended && state.agents.find((a) => a.name === w.name && (w.pane_id ? a.pane_id === w.pane_id : (a.machine || "") === (w.machine || "")))?.status) || w.status;
+  const workerStatus = (w) => (!w.ended && state.agents.find((a) => w.pane_id ? SwagList.matches(w,a) : a.name === w.name && (a.machine || "") === (w.machine || ""))?.status) || w.status;
   const workerBusy = (w) => !w.ended && ["working", "starting", "waiting"].includes(workerStatus(w));
   const find = (id) => state.agents.find((a) => a.pane_id === id) || state.shells.find((a) => a.pane_id === id);
   // What to call an agent: the session's own title; a handle like "agy-1" says
@@ -497,15 +478,15 @@
   function renderSide() {
     const blocked = state.agents.filter((a) => a.status === "blocked");
     const pend = activePending(true);
-    window.SwagChat?.syncAppBadge?.(blocked.length + pend.length);
+    window.SwagChat?.syncAppBadge?.(blocked.length + pend.length + (sup.uncertain_deliveries?.length || 0), view !== "file");
     $("#attention-group").hidden = blocked.length === 0;
-    $("#attention").innerHTML = blocked.map(itemHTML).join("");
+    SwagList.paint($("#attention"), blocked.map(itemHTML).join(""));
 
     const machines = (state.machines || [{ id: "", name: "本机", local: true, online: state.ok }]);
     const multi = machines.length > 1;
 
     renderSessions();
-    $("#shells").innerHTML = state.shells.map(itemHTML).join("");
+    SwagList.paint($("#shells"), state.shells.map(itemHTML).join(""));
     $("#shell-count").textContent = state.shells.length || "";
     $("#shell-group").hidden = state.shells.length === 0;
 
@@ -513,7 +494,6 @@
     $("#conn").className = "conn " + (online ? "on" : "off");
     $("#herdr-status").textContent = !online ? "herdr 不可用" : multi ? `${online}/${machines.length} 台电脑在线` : `${state.agents.length} 个 agent`;
     if (!state.ok && state.error) $("#herdr-status").title = state.error;
-    if (view !== "file") document.title = blocked.length ? `(${blocked.length}) Swag` : "Swag";
 
     const r = sup.router || {};
     const active = sup.workers.filter((w) => !w.ended);
@@ -740,7 +720,7 @@
     if ($("#app").classList.contains("has-file") && (next === "file" || matchMedia("(max-width: 1000px)").matches)) closeFilePane();
     if (view === "ext" && (next !== "ext" || id !== extCur)) { closeExt(); extCur = null; }
     if (view === "pane" && (next !== "pane" || id !== current)) closeStream();
-    if (view === "auto" && next !== "auto") clearInterval(autoTimer);
+    if (view === "auto" && next !== "auto") { clearInterval(autoTimer); const body = $("#auto-body"); body._syncTodos = null; body._autoGen = (body._autoGen || 0) + 1; body._autoBusy = ""; }
     if (view === "devices" && next !== "devices") clearInterval(devTimer);
     if (next !== "swag") {
       pendingOpen = false;
@@ -1359,7 +1339,7 @@
 
     const active = sup.workers.filter((w) => !w.ended);
     if (view === "swag") renderTarget();
-    const crewHTML = SwagUI.activity(active, sup.uncertain_deliveries || [], {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL});
+    const crewHTML = SwagUI.activity(active, sup.uncertain_deliveries || [], {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL,machines:state.machines,refresh:()=>renderSuper()});
     const crewChanged = crewHTML !== crewSig;
     if (crewChanged) crew.innerHTML = crewSig = crewHTML;
     let html = "", prevRole = "";
@@ -1374,7 +1354,7 @@
       const allEntries = chatEntries();
       window.SwagChat?.updateServerCursor?.(sup.read_cursor, allEntries);
       const unreadAfter = window.SwagChat?.unreadDividerAfter?.(allEntries) || "";
-      const pendIds = new Set(activePending().map((p) => p.id));
+      const pendIds = new Map(activePending().map(p => [p.id, p]));
       const pinIds = new Set(activePinned().map((p) => p.id));
       const entryPending = (idx, id) => {
         if (!id) return false;
@@ -1434,7 +1414,7 @@
           html += `<div class="mine${pinned ? " is-pinned" : ""}" data-k="u:${esc(e.id || ei)}">${pinBadge}<div class="msg user" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${e.external ? '<span class="external-label">外部参考</span>' : ""}${quote(e)}${userText(e.text)}</div>${sup.msg_states?.[e.id] ? `<span class="msg-st st-${esc(sup.msg_states[e.id])}">${sup.msg_states[e.id] === "queued" ? "排队中" : sup.msg_states[e.id] === "processing" ? "处理中" : "未回复"}</span>` : ""}${mineActs(e, at, pinned)}</div>`;
           lastUser = e.id; sinceUser = 0; lastEvent = ""; sinceDeck++;
         } else if (e.role === "swag") {
-          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${decision ? SwagUI.heading(e) : ""}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${window.SwagSuggest?.renderSuggest?.(e, ei, allEntries, esc) || ""}${msgActs(e, at, pinned)}</div></div>`;
+          html += `<div class="say${cont ? " cont" : ""}${pinned ? " is-pinned" : ""}" data-k="s:${esc(e.id || ei)}"><span class="avatar">${cont ? "" : `<img src="/icon.svg" alt="">`}</span><div class="msg assistant" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${pinBadge}${decision ? SwagUI.heading(e) + SwagApproval.preview(pendIds.get(e.id), esc) : ""}${quote(e)}${md(e.text)}${imagesIn(e.text)}${replyOpts(e, ei)}${window.SwagSuggest?.renderSuggest?.(e, ei, allEntries, esc) || ""}${msgActs(e, at, pinned)}</div></div>`;
           sinceUser++; lastEvent = ""; lastDeck = e.id; sinceDeck = 0;
         } else {
           lastEvent = e.ref || "";
@@ -1564,10 +1544,12 @@
   async function loadSuperAsk(pane, force) {
     const prev = superAsks.get(pane);
     if ((prev?.loading || prev?.sending) && !force) return;
-    superAsks.set(pane, { ...prev, at: Date.now(), loading: true, sending: false });
+    const read = { ...prev, at: Date.now(), loading: true, sending: false };
+    superAsks.set(pane, read);
     let a = null;
     try { const r = await api(paneURL(pane, "ask")); a = r.asking ? r.approval : null; } catch { a = prev?.a || null; }
-    if (superAsks.get(pane)?.sending && !force) return;
+    if (superAsks.get(pane) !== read || read.sending) return;
+    attention.question(find(pane), a);
     superAsks.set(pane, { at: Date.now(), a });
     if ((force || JSON.stringify(a) !== JSON.stringify(prev?.a ?? null)) && view === "swag") renderSuper(force ? { force: true } : undefined);
   }
@@ -1901,6 +1883,7 @@
     const body = $("#auto-body");
     body._memSig = "";
     if (body._renderedTab !== autoTab) {
+      body._syncTodos = null;
       body._renderedTab = autoTab;
       const hint = { memory: "正在读取 Swag 记忆与知识笔记…", timers: "正在读取定时任务…", inbox: "正在加载告警与日志…" }[autoTab];
       if (hint) body.innerHTML = `<p class="panel-intro">${hint}</p>`;
@@ -1929,7 +1912,7 @@
         window.SwagPanels?.renderInbox?.(body, r.triggers || [], r.acked || {}, r.active_workers || {}, api, esc, toast, () => loadAuto(), r.need_reasons || null, async (txt, re) => { await sendSuper(txt, re); location.hash = "#/swag"; }, r.threads || []);
         applyAfter();
       } else if (tab === "todos" && window.SwagPanels?.renderTodos) {
-        await window.SwagPanels.renderTodos(body, api, esc, toast, async (txt, re, approvalPick) => { await sendSuper(txt, re, false, { approvalPick }); location.hash = "#/swag"; });
+        await window.SwagPanels.renderTodos(body, api, esc, toast, () => state.agents, async (txt, re, approvalPick) => { await sendSuper(txt, re, false, { approvalPick }); location.hash = "#/swag"; });
         if (!stale()) applyAfter();
       } else if (tab === "memory") {
         const r = await api("/api/super/memory");
@@ -2646,8 +2629,9 @@
 
     const going = (e) => e.live && !!e.status && e.status !== "idle" && e.status !== "unknown" && !archivedSet.has(e.id);
     const live = state.agents.filter((a) => a.name !== ROUTER && a.status !== "blocked")
-      .map((a) => ({ rank: RANK[a.status] ?? 3, done: a.status === "done", html: itemHTML(a), on: view === "pane" && a.pane_id === current }))
+      .map((a) => ({ key: JSON.stringify([a.pane_id,a.workspace_id]), rank: RANK[a.status] ?? 3, done: a.status === "done", html: itemHTML(a), on: view === "pane" && a.pane_id === current }))
       .sort((x, y) => x.rank - y.rank);
+    SwagList.hold($("#live-list"), live);
     const busy = live.filter((x) => x.rank <= 1).length;
     $("#live-count").textContent = busy ? `${busy} 个在跑` : live.length || "";
     window.SwagPanels?.syncIdleReapButton?.($("#live-reap"), sup.workers, state.agents, api, esc, toast);
@@ -2936,6 +2920,7 @@
         if (p !== "granted") { toast("浏览器没有允许通知", "attn"); renderPrefs(); return; }
       }
       store.set(key, on);
+      if (key === "notify" && !on) attention.clear();
     } else {
       const key = b.closest("[data-pref]").dataset.pref, v = b.dataset.v;
       if (key === "mode2") setMode(v); else store.set(key, v);
@@ -5749,11 +5734,13 @@
     try { await api("/api/session"); } catch { return; }
     try { sup = normSup(await api("/api/super")); } catch {}
     try { setLocalState(await api("/api/state")); } catch {}
+    if (sup.hasPending) attention.cards(sup.pending);
+    attention.panes(state.agents, superAsks);
     await loadHubs();
     $("#login").hidden = true;
     $("#app").hidden = false;
     setMode(mode);
-    connect();
+    feed.connect();
     booted = false;
     view = undefined;
     route();

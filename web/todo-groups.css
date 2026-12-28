@@ -1,0 +1,18 @@
+.td-band {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.td-band+.td-band {margin-top:12px}
+.td-section {display:flex;gap:7px;align-items:baseline;flex-wrap:wrap;margin:0 0 1px;padding:0 3px;font:600 13px/1.6 var(--sans);color:var(--fg-2)}
+.td-need>.td-section {color:var(--attn)}
+.td-n {font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--fg-3)}
+.td-target {display:inline-block;max-width:100%;font:500 13px/1.65 var(--sans);color:var(--accent);padding:0;border:none;background:none;text-align:left;overflow-wrap:anywhere;text-decoration:none}
+:is(a,button).td-target:hover {text-decoration:underline;text-underline-offset:3px}
+.td-shared {padding:12px;border-radius:16px;background:var(--soft)}
+.td-shared .pi-card {box-shadow:none}
+.td-band .pi-dot-idle {background:var(--fg-3)}
+.td-band .pi-card:focus {outline:2px solid var(--accent);outline-offset:2px}
+.td-band .pi-card {scroll-margin-top:16px}
+.td-band:is(.td-open,.td-sent,.td-closed):only-child>.td-section {display:none}
+@media(max-width:760px) {
+  .td-shared {padding:10px 6px}
+  .td-shared .td-section {align-items:center}
+  .td-shared :is(button,a).td-target {min-height:34px;display:flex;align-items:center}
+}

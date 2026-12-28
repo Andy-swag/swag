@@ -133,6 +133,10 @@ type followView struct {
 }
 
 func (s *Server) superState(ctx context.Context) superView {
+	return s.superStateForStream(ctx, nil)
+}
+
+func (s *Server) superStateForStream(ctx context.Context, stream *activityStream) superView {
 	sp := s.sup
 	live, _ := sp.liveAgents(ctx)
 	sp.mu.Lock()
@@ -166,6 +170,9 @@ func (s *Server) superState(ctx context.Context) superView {
 		v.Router.Status = "dreaming"
 	}
 	es := sp.st.Entries
+	if stream != nil && stream.epoch == "" {
+		stream.startLocked(s, es)
+	}
 	if len(es) > 200 {
 		es = es[len(es)-200:]
 		v.Earlier = true

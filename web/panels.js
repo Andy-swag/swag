@@ -1135,23 +1135,29 @@
     }
   }
 
-  async function renderTodos(body, api, esc, toast, onDispatch) {
+  async function renderTodos(body, api, esc, toast, getAgents, onDispatch) {
     const gen = body._autoGen;
     if (!body.querySelector(".td-wrap")) {
       body.innerHTML = `<p class="panel-intro">正在加载待办、进行中任务与待审批事项…</p>`;
     }
+    let buffered;
+    const capture = next => { if (body._autoGen === gen && next) buffered = next; };
+    body._syncTodos = capture;
     let data;
     try {
       data = await api("/api/super/todos");
     } catch (err) {
-      if (body._autoGen !== gen) return;
+      if (body._autoGen !== gen || body._syncTodos !== capture) return;
+      body._syncTodos = null;
       body.innerHTML = `<p class="panel-intro">读取待办失败：${esc(err.message)}</p>`;
       return;
     }
-    if (body._autoGen !== gen) return;
+    if (body._autoGen !== gen || body._syncTodos !== capture) return;
     let todos = data.todos || [];
     let liveTasks = data.live_tasks || [];
+    SwagTodoGroups.syncWorkers(liveTasks, getAgents());
     let pending = data.pending || [];
+    let blockers = data.shared_blockers || [];
     let deliverables = data.deliverables || [];
 
     const syncTodoBadge = () => {
@@ -1166,26 +1172,66 @@
     };
     syncTodoBadge();
 
-    const silentReload = async () => {
+    // The stream carries summaries. Remove resolved actions immediately and
+    // fetch the full body only for a new ID. Late HTTP replies must not reopen it.
+    const responding = new Set(), dismissed = new Set();
+    let latest = null, fetching = false, fetchAgain = false;
+    let reloadSeq = 0, fullSeq = 0, pendingSeq = 0;
+    const current = () => body._autoGen === gen && body._syncTodos === updatePending;
+    const reconcile = list => list.filter(p => !dismissed.has(p.id) && (!latest || latest.has(p.id)))
+      .map(p => latest ? { ...p, quiet: !!latest.get(p.id).quiet } : p);
+    const silentReload = async (cardsOnly = false) => {
+      const seq = ++reloadSeq;
+      if (!cardsOnly) fullSeq = seq;
       try {
         const fresh = await api("/api/super/todos");
-        if (body._autoGen !== gen) return;
-        todos = fresh.todos || [];
-        liveTasks = fresh.live_tasks || [];
-        pending = fresh.pending || [];
-        deliverables = fresh.deliverables || [];
+        if (!current() || seq < fullSeq || (cardsOnly && seq < pendingSeq)) return;
+        if (!cardsOnly) {
+          todos = fresh.todos || [];
+          liveTasks = fresh.live_tasks || [];
+          SwagTodoGroups.syncWorkers(liveTasks, getAgents());
+          blockers = fresh.shared_blockers || [];
+          deliverables = fresh.deliverables || [];
+        }
+        // A later card-only refresh can finish before a full refresh.
+        if (seq > pendingSeq) {
+          pending = reconcile(fresh.pending || []);
+          pendingSeq = seq;
+        }
         syncTodoBadge();
         paint();
       } catch {}
     };
+    async function updatePending(next) {
+      if (!current()) return;
+      if (!next) {
+        if (SwagTodoGroups.syncWorkers(liveTasks, getAgents()) && todoFilter !== "docs") paint();
+        return;
+      }
+      const prior = latest;
+      latest = new Map(next.map(p => [p.id, p]));
+      const known = new Set(pending.map(p => p.id));
+      const changed = pending.some(p => !latest.has(p.id) || !!latest.get(p.id).quiet !== !!p.quiet);
+      if (changed) {
+        pending = reconcile(pending);
+        syncTodoBadge();
+        paint();
+      }
+      if (!next.some(p => !dismissed.has(p.id) && !known.has(p.id) && !prior?.has(p.id))) return;
+      if (fetching) { fetchAgain = true; return; }
+      fetching = true;
+      do {
+        fetchAgain = false;
+        await silentReload(true);
+      } while (current() && fetchAgain && pending.length < latest.size);
+      fetching = false;
+    }
 
     const paint = () => {
+      if (!current()) return;
       const prevScroll = body.scrollTop;
       const activeSearch = document.activeElement?.id === "td-search";
       const prevPos = activeSearch ? document.activeElement.selectionStart : null;
-
-      const existingIds = new Set(todos.map((t) => t.id));
-      for (const id of [...todoSelected]) if (!existingIds.has(id)) todoSelected.delete(id);
 
       const q = todoQuery.trim().toLowerCase();
       const matchQ = (s) => !q || String(s || "").toLowerCase().includes(q);
@@ -1244,7 +1290,7 @@
         })
         : [];
 
-      const pendHTML = showPend.map((p) => {
+      const pendRows = showPend.map((p) => {
         const bodyTxt = (p.text || p.summary || "").trim();
         const headTxt = (p.summary || bodyTxt.split("\n")[0] || "待你确认").slice(0, 64);
         const isOpen = inboxOpen.has("pend:" + p.id);
@@ -1252,9 +1298,9 @@
         const foldedOptions = p.quiet && !!p.options?.length;
         const detail = (bodyTxt.startsWith(headTxt) ? bodyTxt.slice(headTxt.length) : bodyTxt).trim().replace(/^> ?/gm,"");
         const optsHTML = (p.options || []).length && (!p.quiet || isOpen)
-          ? `<div class="pi-opts">${p.options.map(o => `<button type="button" class="btn small" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
+          ? `<div class="pi-opts">${p.options.map(o => `<button type="button" class="btn small" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}" ${responding.has(p.id) ? "disabled" : ""}>${esc(o)}</button>`).join("")}</div>`
           : "";
-        return `<div class="pi-card ${isOpen ? "is-open" : ""}">
+        return {key:"pending:"+p.id, lane:p.quiet ? "later" : "need", html:`<div class="pi-card ${isOpen ? "is-open" : ""}">
           <div class="pi-avatar pi-av-agent">${SwagUI.sensitive(p) ? "审" : "选"}</div>
           <div class="pi-body">
             <div class="pi-top">
@@ -1262,6 +1308,7 @@
               <span class="pi-time">${esc(fmtClock(p.at))}</span>
             </div>
             ${detail ? `<div class="pi-snippet${sensitive ? " full" : ""}">${esc(detail)}</div>` : ""}
+            ${p.quiet ? "" : window.SwagApproval.preview(p, esc)}
             ${optsHTML}
             <div class="pi-foot">
               ${p.quiet ? '<span class="pi-status">已停止提醒</span>' : '<span class="pi-status"><span class="pi-dot pi-dot-need"></span>需要你确认</span>'}
@@ -1271,16 +1318,17 @@
               <a class="btn ghost small" style="height:24px;font-size:11.5px;text-decoration:none" href="#/swag">去主对话</a>
             </div>
           </div>
-        </div>`;
-      }).join("");
+        </div>`};
+      });
 
-      const taskHTML = showTasks.map((t) => {
+      const taskRows = showTasks.map((t) => {
+        const state = SwagTodoGroups.taskState(t);
         const key = "task:" + t.name;
         const isOpen = inboxOpen.has(key);
         const bodyTxt = isOpen && t.text ? t.text : (t.summary || t.name);
         const canExp = !!(t.text && t.text.length > 100);
-        const workersHTML = (t.workers || []).map((w) => `<a class="btn small td-wk-pill" href="#/p/${encodeURIComponent(w.pane_id)}" title="查看 ${esc(w.name)} 终端"><span class="pi-dot ${w.status === "working" ? "pi-dot-run" : "pi-dot-need"}"></span>${esc(w.name)} · 看终端</a>`).join("");
-        return `<div class="pi-card ${isOpen ? "is-open" : ""}">
+        const workersHTML = (t.workers || []).filter(w => w.linked).map((w) => `<a class="btn small td-wk-pill" href="#/p/${encodeURIComponent(w.pane_id)}" title="查看 ${esc(w.name)} 终端"><span class="pi-dot ${w.status === "working" ? "pi-dot-run" : w.status === "blocked" ? "pi-dot-need" : "pi-dot-idle"}"></span>${esc(w.name)} · 看终端</a>`).join("");
+        return {key, lane:state.lane, html:`<div class="pi-card ${isOpen ? "is-open" : ""}">
           <div class="pi-avatar pi-av-timer">任</div>
           <div class="pi-body">
             <div class="pi-top">
@@ -1289,18 +1337,18 @@
             </div>
             <div class="pi-snippet">${renderRichSnippet(bodyTxt, esc)}</div>
             <div class="pi-foot">
-              <span class="pi-status"><span class="pi-dot pi-dot-need"></span>任务进行中（完成后自动归档）</span>
+              <span class="pi-status"><span class="pi-dot pi-dot-${state.dot}"></span>${state.label}</span>
               <span class="grow"></span>
               ${workersHTML}
               ${canExp ? `<button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-expand="${esc(key)}">${isOpen ? "收起" : "展开详情"}</button>` : ""}
               <button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-ask="${esc(`汇报一下当前任务「${t.title}」的最新进展和下一步`)}">催问进展</button>
             </div>
           </div>
-        </div>`;
-      }).join("");
+        </div>`};
+      });
 
       const todoById = new Map(todos.map((t) => [t.id, t]));
-      const todoHTML = showTodos.map((t) => {
+      const todoRows = showTodos.map((t) => {
         const done = t.status === "done";
         const dispatched = t.status === "dispatched";
         const sel = todoBatchMode && todoSelected.has(t.id);
@@ -1317,7 +1365,7 @@
           : dispatched
             ? `已派给 Swag${t.dispatched_at ? " · " + fmtClock(t.dispatched_at) : ""}`
             : "待处理";
-        return `<div class="pi-card todo-card ${done ? "is-done" : dispatched ? "is-dispatched" : ""} ${sel ? "is-sel" : ""} ${isOpen ? "is-open" : ""}" data-td-id="${esc(t.id)}">
+        return {key:"todo:"+t.id, lane:SwagTodoGroups.todoLane(t), html:`<div class="pi-card todo-card ${done ? "is-done" : dispatched ? "is-dispatched" : ""} ${sel ? "is-sel" : ""} ${isOpen ? "is-open" : ""}" data-td-id="${esc(t.id)}">
           ${todoBatchMode
             ? `<input type="checkbox" class="td-sel-chk" data-td-sel="${esc(t.id)}" ${sel ? "checked" : ""}>`
             : `<button type="button" class="todo-chk ${done ? "td-chk-done" : ""}" data-td-toggle="${esc(t.id)}" title="${done ? "标为未完成" : "标为已完成"}">${done ? "✓" : ""}</button>`}
@@ -1337,8 +1385,9 @@
               ${!todoBatchMode ? `<button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-del="${esc(t.id)}">删除</button>` : ""}
             </div>
           </div>
-        </div>`;
-      }).join("");
+        </div>`};
+      });
+      const listHTML = SwagTodoGroups.render([...pendRows, ...taskRows, ...todoRows], blockers, todoById, esc);
 
       const renderDocCard = (d, idx) => {
         const hasDoc = !!d.url;
@@ -1433,6 +1482,8 @@
         ["manual", "手动待办"],
       ];
       const visTodoIds = showTodos.map((t) => t.id);
+      const visibleIds = new Set(visTodoIds);
+      for (const id of todoSelected) if (!visibleIds.has(id)) todoSelected.delete(id);
       const selCount = todoSelected.size;
       const allVisSelected = visTodoIds.length > 0 && visTodoIds.every((id) => todoSelected.has(id));
       const batchBarHTML = todoBatchMode && todoFilter !== "docs" ? `<div class="td-batch-bar">
@@ -1468,14 +1519,14 @@
         <div class="pi-list">
           ${todoFilter === "docs"
             ? (docsHTML || `<div class="pool-empty">当前筛选下没有已完结任务或复盘文档</div>`)
-            : `${pendHTML}${taskHTML}${todoHTML}${!(pendHTML || taskHTML || todoHTML) ? `<div class="pool-empty">当前筛选下没有待办事项 🎉</div>` : ""}`}
+            : (listHTML || '<div class="pool-empty">当前筛选下没有待办事项</div>')}
         </div>
       </div>`;
 
       body.scrollTop = prevScroll;
       if (activeSearch) {
         const s = body.querySelector("#td-search");
-        if (s) { s.focus(); if (prevPos != null) s.setSelectionRange(prevPos, prevPos); }
+        if (s) { s.focus({ preventScroll:true }); if (prevPos != null) s.setSelectionRange(prevPos, prevPos); }
       }
 
       const runBatch = async (ids, action, silent = false) => {
@@ -1519,13 +1570,23 @@
       const wrap = body.querySelector(".td-wrap");
       wrap.addEventListener("change", (e) => {
         const chk = e.target.closest("[data-td-sel]");
-        if (chk) {
+        if (chk && visibleIds.has(chk.dataset.tdSel)) {
           const id = chk.dataset.tdSel;
           if (chk.checked) todoSelected.add(id); else todoSelected.delete(id);
           paint();
         }
       });
       wrap.addEventListener("click", async (e) => {
+        const jump = e.target.closest("[data-td-target]");
+        if (jump) {
+          const item = wrap.querySelector(`[data-td-id="${CSS.escape(jump.dataset.tdTarget)}"]`);
+          if (item) {
+            item.tabIndex = -1;
+            item.focus({ preventScroll:true });
+            item.scrollIntoView({ block:"center" });
+          }
+          return;
+        }
         const tf = e.target.closest("[data-tdf]");
         if (tf) { todoFilter = tf.dataset.tdf; paint(); return; }
         const ts = e.target.closest("[data-tds]");
@@ -1624,7 +1685,9 @@
           const id = dismiss.dataset.tdDismiss;
           try {
             await api("/api/super/dismiss", { body: { id } });
-            if (body._autoGen !== gen) return;
+            if (!current()) return;
+            dismissed.add(id);
+            latest?.delete(id);
             pending = pending.filter(p => p.id !== id);
             inboxOpen.delete("pend:" + id);
             syncTodoBadge();
@@ -1634,10 +1697,19 @@
         }
         const rep = e.target.closest("[data-td-reply-opt]");
         if (rep && onDispatch) {
+          const id = rep.dataset.tdReplyRe;
+          if (responding.has(id)) return;
+          responding.add(id);
           const buttons = rep.closest(".pi-opts").querySelectorAll("button");
           buttons.forEach(b => b.disabled = true);
-          try { await onDispatch(rep.dataset.tdReplyOpt, { entry: rep.dataset.tdReplyRe }, true); }
-          catch (err) { buttons.forEach(b => b.disabled = false); toast(err.message, "attn"); }
+          try { await onDispatch(rep.dataset.tdReplyOpt, { entry: id }, true); }
+          catch (err) {
+            responding.delete(id);
+            if (current()) {
+              body.querySelectorAll(`[data-td-reply-re="${CSS.escape(id)}"]`).forEach(b => b.disabled = false);
+              toast(err.message, "attn");
+            }
+          }
           return;
         }
         const ask = e.target.closest("[data-td-ask]");
@@ -1684,7 +1756,9 @@
         paint();
       });
     };
+    body._syncTodos = updatePending;
     paint();
+    if (buffered) updatePending(buffered);
   }
 
   function syncIdleReapButton(btn, workers, agents, api, esc, toast, onReaped) {
@@ -1993,7 +2067,7 @@
     }
     ul._onLiveToggle = () => onToggle(!expanded);
     if (!live.length) {
-      ul.innerHTML = `<li class="empty-hint">没有在跑的会话。点右上角 + 新建，或让 Swag 派一个。</li>`;
+      SwagList.paint(ul, `<li class="empty-hint">没有在跑的会话。点右上角 + 新建，或让 Swag 派一个。</li>`);
       return;
     }
     const LIVE_N = 8;
@@ -2006,7 +2080,7 @@
     const more = live.length > LIVE_N && (expanded || hiddenN > 0)
       ? `<li><button type="button" class="more-row" data-act="live-more">${expanded ? "收起" : `展开其余 ${hiddenN} 个`}</button></li>`
       : "";
-    ul.innerHTML = shown.map((x) => x.html).join("") + more;
+    SwagList.paint(ul, shown.map((x) => x.html).join("") + more);
   }
 
   function renderClientChats(groupEl, listEl, tabsEl, countEl, items, archived, opts = {}) {
@@ -2129,16 +2203,16 @@
       const showOrigin = anySwag || origin !== "all";
       tabsEl.hidden = !showOrigin;
       if (showOrigin) {
-        tabsEl.innerHTML =
+        SwagList.paint(tabsEl,
           `<div class="ct-seg" role="tablist" aria-label="按来源筛选">`
           + `<button type="button" class="ct-seg-btn${origin === "all" ? " on" : ""}" role="tab" aria-selected="${origin === "all"}" data-co-filter="all" title="显示全部最近对话">全部 <span>${machineItems.length}</span></button>`
           + `<button type="button" class="ct-seg-btn${origin === "mine" ? " on" : ""}" role="tab" aria-selected="${origin === "mine"}" data-co-filter="mine" title="仅显示你在客户端中打开的对话">我的 <span>${mineCount}</span></button>`
           + `<button type="button" class="ct-seg-btn${origin === "swag" ? " on" : ""}" role="tab" aria-selected="${origin === "swag"}" data-co-filter="swag" title="仅显示由 Swag 自动触发的对话">Swag <span>${swagCount}</span></button>`
-          + `</div>`;
+          + `</div>`);
       }
     }
 
-    const filtered = machineItems.filter(matchOrigin);
+    const filtered = SwagList.hold(listEl, machineItems.filter(matchOrigin), JSON.stringify([filter,origin]));
     if (countEl) {
       const liveN = filtered.filter((x) => x.live).length;
       countEl.textContent = liveN ? `${liveN} 在线` : (filtered.length || "");
@@ -2147,11 +2221,11 @@
     const cur = curId && !shown.some((x) => x.id === curId) && filtered.find((x) => x.id === curId);
     if (cur) shown = [...shown, cur];
     const archFiltered = archived.filter(matchOrigin).filter((x) => !filter || (x.machine || "local") === filter);
-    listEl.innerHTML = (shown.length
+    SwagList.paint(listEl, (shown.length
       ? shown.map((x) => x.html).join("")
       : `<li class="empty-hint">${origin === "mine" ? "暂无手动打开的对话" : origin === "swag" ? "暂无 Swag 触发的对话" : "暂无对话"}</li>`)
       + (filtered.length > limit ? `<li><button type="button" class="more-row" data-act="ext-more">${expanded ? "收起" : `还有 ${filtered.length - limit} 个`}</button></li>` : "")
-      + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : "");
+      + (archFiltered.length ? `<li><details class="side-arch"><summary class="more-row">已归档 (${archFiltered.length})</summary><ul class="list">${archFiltered.map((x) => x.html).join("")}</ul></details></li>` : ""));
   }
 
   function registerWrappedTermLinks(term) {

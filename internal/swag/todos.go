@@ -193,7 +193,7 @@ func (sp *Super) todoOpenCount(pending int) int {
 	}
 	if entries, err := os.ReadDir(filepath.Join(sp.memDir(), "tasks")); err == nil {
 		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") {
 				n++
 			}
 		}
@@ -224,14 +224,18 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 		if ri != rj {
 			return ri < rj
 		}
+		if todos[i].UpdatedAt.Equal(todos[j].UpdatedAt) {
+			return todos[i].ID < todos[j].ID
+		}
 		return todos[i].UpdatedAt.After(todos[j].UpdatedAt)
 	})
 	type liveTaskWorker struct {
-		Name    string `json:"name"`
-		PaneID  string `json:"pane_id"`
-		Status  string `json:"status"`
-		Kind    string `json:"kind"`
-		Machine string `json:"machine,omitempty"`
+		Name        string `json:"name"`
+		PaneID      string `json:"pane_id"`
+		WorkspaceID string `json:"workspace_id,omitempty"`
+		Status      string `json:"status"`
+		Kind        string `json:"kind"`
+		Machine     string `json:"machine,omitempty"`
 	}
 	type liveTask struct {
 		Name    string           `json:"name"`
@@ -243,25 +247,36 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 	}
 	sp.mu.Lock()
 	rawPend := sp.pendingLocked(time.Now())
-	entryText := map[string]string{}
-	for _, e := range sp.st.olderPending {
-		entryText[e.ID] = e.Text
-	}
-	for _, e := range sp.st.Entries {
-		entryText[e.ID] = e.Text
+	entryText := make(map[string]string, len(rawPend))
+	if len(rawPend) > 0 {
+		for _, p := range rawPend {
+			entryText[p.ID] = ""
+		}
+		for _, e := range sp.st.olderPending {
+			if _, need := entryText[e.ID]; need {
+				entryText[e.ID] = e.Text
+			}
+		}
+		for _, e := range sp.st.Entries {
+			if _, need := entryText[e.ID]; need {
+				entryText[e.ID] = e.Text
+			}
+		}
 	}
 	var activeW []liveTaskWorker
 	workerTasks := map[string]string{}
 	for _, wk := range sp.st.Workers {
 		if wk != nil && !wk.Ended && wk.PaneID != "" {
-			activeW = append(activeW, liveTaskWorker{Name: wk.Name, PaneID: wk.PaneID, Status: wk.Status, Kind: wk.Kind, Machine: wk.Machine})
+			activeW = append(activeW, liveTaskWorker{Name: wk.Name, PaneID: wk.PaneID, WorkspaceID: wk.WorkspaceID, Status: wk.Status, Kind: wk.Kind, Machine: wk.Machine})
 			workerTasks[wk.Name] = strings.ToLower(wk.Task)
 		}
 	}
 	sp.mu.Unlock()
 	sort.Slice(activeW, func(i, j int) bool { return activeW[i].Name < activeW[j].Name })
+	files := sp.memFiles()
+	blockers := newTodoBlockers(todos)
 	var tasks []liveTask
-	for _, f := range sp.memFiles() {
+	for _, f := range files {
 		if !strings.HasPrefix(f.Name, "tasks/") || strings.HasPrefix(f.Name, "tasks/done/") {
 			continue
 		}
@@ -285,9 +300,12 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 		var matched []liveTaskWorker
 		for _, aw := range activeW {
 			ln := strings.ToLower(aw.Name)
-			if strings.Contains(lowText, ln) || (len(lowSlug) >= 4 && strings.Contains(workerTasks[aw.Name], lowSlug)) {
+			if taskMentions(lowText, ln) || (len(lowSlug) >= 4 && taskMentions(workerTasks[aw.Name], lowSlug)) {
 				matched = append(matched, aw)
 			}
+		}
+		if canReferenceBlocker(f.Text) {
+			blockers.add("task:"+f.Name, waitingFor(f.Text), "")
 		}
 		tasks = append(tasks, liveTask{Name: f.Name, Title: title, Summary: summary, Text: clip(strings.TrimSpace(f.Text), 1500), Mod: f.Mod, Workers: matched})
 	}
@@ -305,19 +323,14 @@ func (s *Server) superTodos(w http.ResponseWriter, r *http.Request) {
 			PendingItem: p, Text: full,
 		})
 	}
-	openTodos := 0
-	for _, t := range todos {
-		if todoIsOpen(t.Status) {
-			openTodos++
-		}
-	}
-	deliverables := sp.collectDeliverables()
+	deliverables := sp.collectDeliverablesFrom(files)
 	writeJSON(w, 200, map[string]any{
-		"todos":        todos,
-		"live_tasks":   tasks,
-		"pending":      pending,
-		"deliverables": deliverables,
-		"open_count":   openTodos + len(tasks) + len(pending),
+		"todos":           todos,
+		"live_tasks":      tasks,
+		"shared_blockers": blockers.shared(),
+		"pending":         pending,
+		"deliverables":    deliverables,
+		"open_count":      blockers.open + len(tasks) + len(pending),
 	})
 }
 

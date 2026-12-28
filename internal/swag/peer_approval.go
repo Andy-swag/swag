@@ -47,11 +47,12 @@ func peerApprovalSHA(draft PeerInboxPayload) string {
 	return sha256HexString(string(b))
 }
 
-func (pm *PeerManager) requestPeerApproval(p *Peer, draft PeerInboxPayload, digest string) (int, error) {
+func (pm *PeerManager) requestPeerApproval(p *Peer, draft PeerInboxPayload) (int, error) {
 	if pm.sp == nil {
 		return http.StatusInternalServerError, fmt.Errorf("审批服务不可用，未发送")
 	}
 	// Repeated CLI attempts for the same draft should not duplicate pending cards.
+	digest := peerApprovalSHA(draft)
 	pm.approvalMu.Lock()
 	defer pm.approvalMu.Unlock()
 	pm.sp.mu.Lock()
@@ -76,6 +77,7 @@ func (pm *PeerManager) requestPeerApproval(p *Peer, draft PeerInboxPayload, dige
 			text += "\n标题：" + draft.Subject
 		}
 		sc := approvalScope{Action: peerApprovalActionSend, Target: p.ID, PayloadSHA256: digest, ApproveOption: "确认发送"}
+		sc.peer = &approvalPreview{Name: oneLine(p.Name), ReplyTo: draft.InReplyTo, Body: draft.Body}
 		e, _ := pm.sp.replyWithApproval(mainThread, text+"\n\n"+draft.Body, "", []string{sc.ApproveOption, "取消"}, false, sc)
 		if e == nil {
 			return http.StatusInternalServerError, fmt.Errorf("无法保存确认卡，未发送")
@@ -100,7 +102,7 @@ func (pm *PeerManager) authorizePeerDraft(p *Peer, draft PeerInboxPayload, prev 
 	}
 	if prev == nil || prev.Kind == "ack" || draft.Kind != "reply" || draft.Hop != prev.Hop+1 ||
 		draft.TopicID != prev.TopicID || draft.Subject != "" || draft.Body != p.allowedPeerReply(draft.TopicID) {
-		return pm.requestPeerApproval(p, draft, peerApprovalSHA(draft))
+		return pm.requestPeerApproval(p, draft)
 	}
 	if allowed, wait := pm.allowAutoSend(p.ID, now); !allowed {
 		return http.StatusTooManyRequests, &peerCodedError{
