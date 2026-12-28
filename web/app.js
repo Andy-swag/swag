@@ -496,7 +496,8 @@
   }
   function renderSide() {
     const blocked = state.agents.filter((a) => a.status === "blocked");
-    window.SwagChat?.syncAppBadge?.(blocked.length + activePending().length);
+    const pend = activePending(true);
+    window.SwagChat?.syncAppBadge?.(blocked.length + pend.length);
     $("#attention-group").hidden = blocked.length === 0;
     $("#attention").innerHTML = blocked.map(itemHTML).join("");
 
@@ -526,7 +527,6 @@
     $("#nav-auto-sub").title = f?.next ? `Swag 设的下一次跟进：${f.next_text || ""}（点开看进行中的任务）` : "";
     $("#nav-auto-sub").classList.toggle("follow", !!f?.next);
     $("#nav-swag-dot").className = "dot " + deckDot(r.status);
-    const pend = activePending();
     const np = $("#nav-pending");
     if (np) {
       np.hidden = pend.length === 0;
@@ -788,7 +788,7 @@
   addEventListener("resize", () => { if (booted && !view && !narrow()) route(); });
 
   // ───────────────────────────── Swag (super-agent) view
-  let superSig = "";
+  let superSig = "", crewSig = "";
   // Which model Swag itself runs with, next to its status.
   async function renderRouterModel(r) {
     const el = $("#router-model");
@@ -853,10 +853,10 @@
   function optimisticallyResolved(id) {
     return dismissedLocal.has(id) || pendingSays.some((m) => m.re?.entry === id);
   }
-  function activePending() {
+  function activePending(remindersOnly = false) {
     const list = sup.pending || [];
     if (!list.length) return [];
-    return list.filter((p) => p?.id && !optimisticallyResolved(p.id));
+    return list.filter((p) => p?.id && !(remindersOnly && p.quiet) && !optimisticallyResolved(p.id));
   }
   function clientPinSummary(e) {
     if (!e) return "";
@@ -901,7 +901,7 @@
   function renderPendingBar() {
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap) return;
-    const pend = activePending(), pinsAll = activePinned();
+    const pend = activePending(true), pinsAll = activePinned();
     const pendIds = new Set(pend.map((p) => p.id));
     const pinIds = new Set(pinsAll.map((p) => p.id));
     const pinsOnly = pinsAll.filter((p) => !pendIds.has(p.id));
@@ -1338,7 +1338,7 @@
     const jumping = flashEntry.until > Date.now();
     const liveAnchor = !atBottom && !holdRestore && !jumping && !olderBusy ? captureSwagAnchor(scroller) : null;
     const prevScrollTop = scroller.scrollTop;
-    const wasWorking = !wk.hidden, prevBusy = wasWorking ? wk.textContent : "", prevCrew = crew.innerHTML;
+    const wasWorking = !wk.hidden, prevBusy = wasWorking ? wk.textContent : "";
     const r = sup.router || {};
     $("#router-kind").textContent = KIND_LABEL[r.kind] || r.kind || "";
     const st = $("#router-status");
@@ -1360,7 +1360,8 @@
     const active = sup.workers.filter((w) => !w.ended);
     if (view === "swag") renderTarget();
     const crewHTML = SwagUI.activity(active, sup.uncertain_deliveries || [], {api,esc,workerStatus,machineName,find,STATUS_LABEL,KIND_LABEL});
-    if (crewHTML !== prevCrew) crew.innerHTML = crewHTML;
+    const crewChanged = crewHTML !== crewSig;
+    if (crewChanged) crew.innerHTML = crewSig = crewHTML;
     let html = "", prevRole = "";
     if (!sup.entries.length && !pendingSays.length) {
       html = SwagUI.welcome;
@@ -1475,7 +1476,7 @@
     }
     renderPendingBar();
     if (olderBusy) html = `<div class="earlier-row">加载中…</div>` + html;
-    const busyChanged = (busy || "") !== prevBusy, crewChanged = crewHTML !== prevCrew;
+    const busyChanged = (busy || "") !== prevBusy;
     if (html !== superSig || force) {
       superSig = html;
       window.SwagChat?.patchHTML ? window.SwagChat.patchHTML(box, html) : (box.innerHTML = html);

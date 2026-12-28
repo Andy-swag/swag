@@ -87,7 +87,26 @@ func (sp *Super) replyWithApproval(thread, text, reID string, options []string, 
 	return e, warn
 }
 
-const historyWindow = 600
+const (
+	historyWindow = 600
+	// Keep old questions actionable in history and To-dos without resurfacing
+	// them on the composer or app badge when the Hub restores its working set.
+	pendingReminderAge = 24 * time.Hour
+	pendingMaxAge      = 7 * 24 * time.Hour
+)
+
+// PendingItem is one Swag message in chat:main (--opt or --check) that still
+// awaits the human's answer, acknowledgement or dismissal.
+type PendingItem struct {
+	Quiet      bool      `json:"quiet,omitempty"`
+	Approval   bool      `json:"approval,omitempty"`
+	NoDelegate bool      `json:"no_delegate,omitempty"`
+	ID         string    `json:"id"`
+	At         time.Time `json:"at"`
+	Summary    string    `json:"summary"`
+	Options    []string  `json:"options,omitempty"`
+	Check      bool      `json:"check,omitempty"`
+}
 
 // Only history is windowed. Unanswered cards live until an explicit reply,
 // dismissal or expiry, even when the question and reply leave the window together.
@@ -127,7 +146,11 @@ func (sp *Super) pendingLocked(now time.Time) []PendingItem {
 		if approval && (rec == nil || rec.Status != "pending" || !now.Before(rec.ExpiresAt)) {
 			continue
 		}
-		out = append(out, PendingItem{ID: e.ID, At: e.At, Summary: pendingSummary(e.Text, opts), Options: opts, Check: e.Check, Approval: approval, NoDelegate: approval || !allowedDelegation(e)})
+		quiet := !approval && (e.At.IsZero() || now.Sub(e.At) >= pendingReminderAge)
+		out = append(out, PendingItem{
+			ID: e.ID, At: e.At, Summary: pendingSummary(e.Text, opts), Options: opts, Check: e.Check,
+			Approval: approval, NoDelegate: approval || !allowedDelegation(e), Quiet: quiet,
+		})
 	}
 	return out
 }

@@ -171,7 +171,8 @@ func (s *Server) superState(ctx context.Context) superView {
 		v.Earlier = true
 	}
 	v.Entries = append([]*Entry{}, es...)
-	v.Pending = sp.pendingLocked(time.Now())
+	now := time.Now()
+	v.Pending = sp.pendingLocked(now)
 	if v.Pending == nil {
 		v.Pending = []PendingItem{}
 	}
@@ -180,7 +181,6 @@ func (s *Server) superState(ctx context.Context) superView {
 	if v.Pinned == nil {
 		v.Pinned = []PinnedItem{}
 	}
-	now := time.Now()
 	v.Workers = []*Worker{}
 	for _, w := range sp.st.Workers {
 		if workerVisibleEnded(w, now) {
@@ -199,7 +199,7 @@ func (s *Server) superState(ctx context.Context) superView {
 			}
 		}
 	}
-	v.InboxNeed, v.TodoOpen = len(sp.inboxNeedReasonsLocked(now)), sp.todoOpenCountLocked(now)
+	v.InboxNeed, v.TodoOpen = len(sp.inboxNeedReasonsLocked(now)), sp.todoOpenCount(len(v.Pending))
 	v.MsgStates = sp.computeMsgStatesLocked(now, v.Router.Status == "working")
 	return v
 }

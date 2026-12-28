@@ -1408,22 +1408,6 @@ func (sp *Super) deckQuoteLocked(id string) *Quote {
 	return nil
 }
 
-// pendingMaxAge bounds unanswered quick-option prompts so forgotten topics from
-// past weeks never pile up as stale badges.
-const pendingMaxAge = 7 * 24 * time.Hour
-
-// PendingItem is one Swag message in chat:main (--opt or --check) that still
-// awaits the human's answer, acknowledgement or dismissal.
-type PendingItem struct {
-	Approval   bool      `json:"approval,omitempty"`
-	NoDelegate bool      `json:"no_delegate,omitempty"`
-	ID         string    `json:"id"`
-	At         time.Time `json:"at"`
-	Summary    string    `json:"summary"`
-	Options    []string  `json:"options,omitempty"`
-	Check      bool      `json:"check,omitempty"`
-}
-
 // PinnedItem is one message in chat:main manually pinned by the human. Unlike
 // PendingItem, pins never expire on a 7-day timer and stay until unpinned.
 type PinnedItem struct {

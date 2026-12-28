@@ -184,8 +184,8 @@ func (sp *Super) inboxNeedReasonsLocked(now time.Time) map[string]string {
 	return out
 }
 
-func (sp *Super) todoOpenCountLocked(now time.Time) int {
-	n := len(sp.pendingLocked(now))
+func (sp *Super) todoOpenCount(pending int) int {
+	n := pending
 	for _, t := range loadTodos() {
 		if todoIsOpen(t.Status) {
 			n++

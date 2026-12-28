@@ -9,7 +9,42 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestRouterMemorySlowRefreshCoalescesReaders(t *testing.T) {
+	sp, d := remoteDreamFixture(t)
+	if _, err := sp.pushDreamWork(t.Context(), d.machine); err != nil {
+		t.Fatal(err)
+	}
+	client := sp.s.herdr.remote[d.machine].client
+	next := client.Transport
+	pulls := 0
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/node/router-memory/diff" {
+			pulls++
+			// Advance the age of the in-flight request past the refresh window.
+			// The fixture runs its transport synchronously under the sync lock.
+			sp.memSync.at = time.Now().Add(-5 * time.Second)
+		}
+		return next.RoundTrip(r)
+	})
+	sp.PullRemoteRouterMemory(t.Context(), true)
+	sp.PullRemoteRouterMemory(t.Context(), false)
+	if pulls != 1 || sp.syncStatus().State != "synced" {
+		t.Fatalf("second reader repeated a just-completed sync: pulls=%d, status=%v", pulls, sp.syncStatus())
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	sp.PullRemoteRouterMemory(cancelled, true)
+	if pulls != 1 || sp.syncStatus().State != "synced" {
+		t.Fatal("cancelled reader invalidated a completed sync")
+	}
+	sp.PullRemoteRouterMemory(t.Context(), true)
+	if pulls != 2 {
+		t.Fatal("explicit refresh did not bypass cache")
+	}
+}
 
 func TestMemoryOfflineZipReplaceBeforeFirstSync(t *testing.T) {
 	sp, d := remoteDreamFixture(t)

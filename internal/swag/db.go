@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS threads  (id TEXT PRIMARY KEY, last_at INTEGER NOT NU
 CREATE TABLE IF NOT EXISTS workers  (name TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS entries  (id TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL, thread TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS entries_thread ON entries(thread, n);
+CREATE INDEX IF NOT EXISTS entries_seq ON entries(n);
+CREATE INDEX IF NOT EXISTS entries_time ON entries(at, n);
 CREATE TABLE IF NOT EXISTS timers   (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS peers    (
 	id TEXT PRIMARY KEY,
@@ -200,7 +202,7 @@ func loadState(db *sql.DB, home string) (*State, error) {
 		var history []*Entry
 		err := loadRows(db, `SELECT data FROM entries WHERE n < ? AND at >= ?
 			AND (json_extract(data,'$.check') OR json_array_length(data,'$.options') > 0
-			OR json_extract(data,'$.re.entry') IS NOT NULL) ORDER BY n`,
+			OR json_extract(data,'$.re.entry') IS NOT NULL) ORDER BY at, n`,
 			func(e *Entry) { history = append(history, e) }, idNum(st.Entries[0].ID), time.Now().Add(-pendingMaxAge).Unix())
 		if err != nil {
 			return nil, err
@@ -268,9 +270,16 @@ func saveState(db *sql.DB, st *State, deletedTimers []string) error {
 		put(`INSERT INTO workers(name,created_at,data) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data`,
 			w.Name, w.CreatedAt.Unix(), js(w))
 	}
-	for _, e := range st.Entries {
-		put(`INSERT INTO entries(id,n,at,thread,data) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`,
-			e.ID, idNum(e.ID), e.At.Unix(), e.Thread, js(e))
+	// Batch the history window to keep the additional read indexes cheap on flush.
+	const entriesPerWrite = 64
+	for start := 0; start < len(st.Entries) && err == nil; start += entriesPerWrite {
+		batch := st.Entries[start:min(start+entriesPerWrite, len(st.Entries))]
+		args := make([]any, 0, len(batch)*5)
+		for _, e := range batch {
+			args = append(args, e.ID, idNum(e.ID), e.At.Unix(), e.Thread, js(e))
+		}
+		put(`INSERT INTO entries(id,n,at,thread,data) VALUES `+strings.Repeat("(?,?,?,?,?),", len(batch)-1)+
+			`(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE entries.data <> excluded.data`, args...)
 	}
 	for _, t := range st.Timers {
 		put(`INSERT INTO timers(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`, t.ID, js(t))

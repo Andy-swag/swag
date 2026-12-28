@@ -208,6 +208,9 @@ func (sp *Super) rememberMemoryBase(before revisions) error {
 func (sp *Super) saveLocalMemory(ctx context.Context, rel, text string, expect *string) (memoryStatus, error) {
 	sp.memSync.Lock()
 	defer sp.memSync.Unlock()
+	if err := ctx.Err(); err != nil {
+		return memoryStatus{}, err
+	}
 	path := filepath.Join(sp.memDir(), rel)
 	prev, err := currentRev(path)
 	if err != nil {
@@ -231,14 +234,21 @@ func (sp *Super) saveLocalMemory(ctx context.Context, rel, text string, expect *
 var nodeMemoryMu sync.Mutex
 
 func (sp *Super) PullRemoteRouterMemory(ctx context.Context, force bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	sp.memSync.Lock()
 	defer sp.memSync.Unlock()
-	sp.refreshMemoryLocked(ctx, force)
+	if ctx.Err() == nil {
+		sp.refreshMemoryLocked(ctx, force)
+	}
 }
 
 func (sp *Super) refreshMemoryLocked(ctx context.Context, force bool) memoryStatus {
 	target := sp.routerTarget()
 	if target == "" {
+		sp.memSync.target = ""
+		sp.memSync.conflicts = nil
 		sp.memSync.status = memoryStatus{State: "local"}
 		return sp.memSync.status
 	}
@@ -247,20 +257,27 @@ func (sp *Super) refreshMemoryLocked(ctx context.Context, force bool) memoryStat
 	}
 	sp.memSync.target = target
 	sp.memSync.conflicts = nil
-	sp.memSync.at = time.Now()
+	// Readers queue behind the network round trip. Start the freshness
+	// window on completion, even when the pull took longer than the window.
+	sp.memSync.at = time.Time{}
+	defer func() {
+		if ctx.Err() == nil {
+			sp.memSync.at = time.Now()
+		}
+	}()
 	sp.memSync.status = memoryStatus{State: "pending"}
 	id := sp.remoteRouterMachineID()
-	if id == "" {
+	if id == "" || ctx.Err() != nil {
 		return sp.memSync.status
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	files, err := sp.routerSnapshot(ctx, id)
-	if err != nil {
+	files, err := sp.routerSnapshot(syncCtx, id)
+	if err != nil || syncCtx.Err() != nil {
 		return sp.memSync.status
 	}
 	send := func(name, old, text string, remove bool) error {
-		return sp.sendMemoryVersion(ctx, id, name, old, text, remove)
+		return sp.sendMemoryVersion(syncCtx, id, name, old, text, remove)
 	}
 	conflicts, err := sp.mergeFiles(target, "router", sp.memDir(), files, true, send)
 	if len(conflicts) > 0 {

@@ -1150,8 +1150,8 @@
     }
     if (body._autoGen !== gen) return;
     let todos = data.todos || [];
-    const liveTasks = data.live_tasks || [];
-    const pending = data.pending || [];
+    let liveTasks = data.live_tasks || [];
+    let pending = data.pending || [];
     let deliverables = data.deliverables || [];
 
     const syncTodoBadge = () => {
@@ -1169,7 +1169,10 @@
     const silentReload = async () => {
       try {
         const fresh = await api("/api/super/todos");
+        if (body._autoGen !== gen) return;
         todos = fresh.todos || [];
+        liveTasks = fresh.live_tasks || [];
+        pending = fresh.pending || [];
         deliverables = fresh.deliverables || [];
         syncTodoBadge();
         paint();
@@ -1189,6 +1192,7 @@
       const showLiveBand = todoFilter === "open" || todoFilter === "all";
       const showPend = showLiveBand && (todoSrc === "all" || todoSrc === "pending")
         ? pending.filter((p) => matchQ((p.summary || "") + " " + (p.text || "") + " " + (p.options || []).join(" ")))
+          .sort((a,b) => Number(!!a.quiet) - Number(!!b.quiet))
         : [];
       const showTasks = showLiveBand && (todoSrc === "all" || todoSrc === "task")
         ? liveTasks.filter((t) => matchQ(t.title + " " + t.summary + " " + t.name))
@@ -1245,23 +1249,25 @@
         const headTxt = (p.summary || bodyTxt.split("\n")[0] || "待你确认").slice(0, 64);
         const isOpen = inboxOpen.has("pend:" + p.id);
         const sensitive = SwagUI.sensitive(p);
+        const foldedOptions = p.quiet && !!p.options?.length;
         const detail = (bodyTxt.startsWith(headTxt) ? bodyTxt.slice(headTxt.length) : bodyTxt).trim().replace(/^> ?/gm,"");
-        const optsHTML = (p.options || []).length
-          ? `<div class="pi-opts">${p.options.map((o, idx) => `<button type="button" class="btn ${idx === 0 ? "primary" : ""} small" style="height:26px;font-size:12px" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
+        const optsHTML = (p.options || []).length && (!p.quiet || isOpen)
+          ? `<div class="pi-opts">${p.options.map(o => `<button type="button" class="btn small" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`
           : "";
         return `<div class="pi-card ${isOpen ? "is-open" : ""}">
           <div class="pi-avatar pi-av-agent">${SwagUI.sensitive(p) ? "审" : "选"}</div>
           <div class="pi-body">
             <div class="pi-top">
-              <div class="pi-title" title="${esc(headTxt)}">${esc(headTxt)}<span class="pi-tag">${SwagUI.sensitive(p) ? "本人确认" : "待回复"}</span></div>
+              <div class="pi-title" title="${esc(headTxt)}">${esc(headTxt)}<span class="pi-tag">${p.quiet ? "早前" : sensitive ? "本人确认" : "待回复"}</span></div>
               <span class="pi-time">${esc(fmtClock(p.at))}</span>
             </div>
             ${detail ? `<div class="pi-snippet${sensitive ? " full" : ""}">${esc(detail)}</div>` : ""}
             ${optsHTML}
             <div class="pi-foot">
-              <span class="pi-status"><span class="pi-dot pi-dot-need"></span>需要你确认</span>
+              ${p.quiet ? '<span class="pi-status">已停止提醒</span>' : '<span class="pi-status"><span class="pi-dot pi-dot-need"></span>需要你确认</span>'}
               <span class="grow"></span>
-              ${!sensitive && detail ? `<button type="button" class="btn ghost small" style="height:24px;font-size:11.5px" data-td-expand="pend:${esc(p.id)}">${isOpen ? "收起" : "展开全文"}</button>` : ""}
+              ${p.quiet ? `<button type="button" class="btn ghost small" data-td-dismiss="${esc(p.id)}">忽略</button>` : ""}
+              ${foldedOptions || (!sensitive && detail) ? `<button type="button" class="btn ghost small" data-td-expand="pend:${esc(p.id)}" aria-expanded="${isOpen}">${isOpen ? "收起" : foldedOptions ? "查看选项" : "展开全文"}</button>` : ""}
               <a class="btn ghost small" style="height:24px;font-size:11.5px;text-decoration:none" href="#/swag">去主对话</a>
             </div>
           </div>
@@ -1610,6 +1616,20 @@
           const k = exp.dataset.tdExpand;
           if (inboxOpen.has(k)) inboxOpen.delete(k); else inboxOpen.add(k);
           paint();
+          return;
+        }
+        const dismiss = e.target.closest("[data-td-dismiss]");
+        if (dismiss) {
+          dismiss.disabled = true;
+          const id = dismiss.dataset.tdDismiss;
+          try {
+            await api("/api/super/dismiss", { body: { id } });
+            if (body._autoGen !== gen) return;
+            pending = pending.filter(p => p.id !== id);
+            inboxOpen.delete("pend:" + id);
+            syncTodoBadge();
+            paint();
+          } catch (err) { dismiss.disabled = false; toast(err.message, "attn"); }
           return;
         }
         const rep = e.target.closest("[data-td-reply-opt]");

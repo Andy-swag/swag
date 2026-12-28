@@ -24,7 +24,7 @@ func TestConversationDurableWorkOutsideWindow(t *testing.T) {
 		if len(sp.st.Entries) != historyWindow || len(sp.st.Triggers) != historyWindow+2 || sp.st.Triggers[0].ID != a.ID || sp.st.Triggers[1].ID != b.ID {
 			t.Fatal("history window lost or reordered queued work")
 		}
-		if got := sp.pendingLocked(time.Now()); len(got) != 1 || got[0].ID != first.ID {
+		if got := sp.pendingLocked(time.Now()); len(got) != 1 || got[0].ID != first.ID || got[0].Quiet {
 			t.Fatal("pending card fell outside the history window")
 		}
 	}
@@ -38,6 +38,9 @@ func TestConversationDurableWorkOutsideWindow(t *testing.T) {
 	}
 	reload()
 	check()
+	if got := sp.pendingLocked(first.At.Add(6 * 24 * time.Hour)); len(got) != 1 || !got[0].Quiet || got[0].ID != first.ID {
+		t.Fatal("a restored week-old question should remain in To-dos without a new alert")
+	}
 	if w := call("POST", "/api/super/say", map[string]string{"text": "取消", "re": first.ID}); w.Code != 200 {
 		t.Fatal(w.Code)
 	}

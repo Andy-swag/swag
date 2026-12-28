@@ -26,8 +26,23 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
   :is(.reply-opt,.btn,.send,#new-btn):not(:disabled):active {transform:scale(.97)}
 }
 .side-head {padding:19px 17px 15px 22px;min-height:68px}
-.brand {font-size:21px;letter-spacing:-.045em;font-weight:690;gap:10px}
-.brand img {width:34px;height:34px;box-shadow:0 3px 10px #d347762a;border-radius:10px}
+.brand {gap:9px}
+.brand img {width:35px;height:35px;box-shadow:0 1px 2px #86224212,0 4px 10px #ad436218;border-radius:10px}
+@supports (mask-image:url("/signature.svg")) {
+  .brand span,.login-card h1,.mobile-wordmark {
+    display:block;width:88px;height:42px;margin-block:-4px;
+    background:var(--fg);mask:url("/signature.svg") center / contain no-repeat;
+    color:transparent;overflow:hidden
+  }
+  .login-card h1 {width:112px;height:54px;margin:-6px auto -3px}
+  .mobile-wordmark {width:53px;height:25px;margin-block:0}
+  @media(min-width:761px) {
+    .d-name .mobile-wordmark {width:auto;height:auto;mask:none;color:inherit;background:none}
+  }
+}
+@media (forced-colors:active) {
+  .brand span,.login-card h1,.mobile-wordmark {mask:none;color:CanvasText;background:none}
+}
 #new-btn {border:1px solid var(--line-2);background:var(--bg);width:30px;height:30px;color:var(--fg)}
 #new-btn:hover {background:var(--wash);color:var(--accent);border-color:var(--tint-line)}
 #switch-open,.switch-field {display:flex;align-items:center;gap:9px;color:var(--fg-3)}
@@ -101,15 +116,21 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .msg.assistant:has(>.review) blockquote>:last-child {margin-bottom:0}
 .reply-opts {align-items:center;gap:8px;flex-wrap:wrap;margin-top:15px}
 .reply-opts .reply-opt,.pi-opts .btn {height:auto;min-height:35px;padding:7px 14px;border:1px solid var(--line-2);border-radius:8px;font-size:13px;line-height:1.4;font-weight:550;box-shadow:none;color:var(--fg);background:var(--bg);white-space:normal;overflow-wrap:anywhere;text-align:left}
-.reply-opts .reply-opt:first-child,.pi-opts .btn.primary {color:var(--on-accent);background:var(--accent);border-color:transparent}
-.btn.primary,.cbar .send,.reply-opts .reply-opt:first-child,.pi-opts .btn.primary,.side .active .nav-ico {
+.btn.primary,.cbar .send,.side .active .nav-ico {
   background-image:linear-gradient(155deg,color-mix(in srgb,var(--sakura) 19%,var(--accent)),var(--accent) 75%);
   box-shadow:inset 0 1px 0 #ffffff32,0 2px 5px #93294d1a
 }
-.reply-opts .reply-opt.reply-delegate {color:var(--accent);background:var(--wash);border-color:transparent}
+.reply-opts .reply-opt:first-child,.pi-opts .btn:first-child,.reply-custom-send {
+  color:color-mix(in srgb,var(--accent) 74%,var(--fg));
+  background:var(--wash);border:1px solid color-mix(in srgb,var(--sakura) 40%,var(--bg));
+  font-weight:550;box-shadow:none
+}
+.reply-opts .reply-opt.reply-delegate {color:var(--accent);background:transparent;border-color:var(--line)}
 .reply-opts .reply-opt.reply-custom-btn {background:transparent;color:var(--fg-2);border-color:transparent}
 .reply-opts .reply-opt:not(:disabled):hover {background:var(--bg-3);color:var(--fg);border-color:var(--line-2)}
-.reply-opts .reply-opt:first-child:not(:disabled):hover {background:color-mix(in srgb,var(--accent) 82%,var(--fg));color:var(--on-accent)}
+.reply-opts .reply-opt:first-child:not(:disabled):hover,.pi-opts .btn:first-child:not(:disabled):hover,.reply-custom-send:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sakura) 24%,var(--bg));color:var(--fg);border-color:var(--tint-line);opacity:1
+}
 .external-label {display:block;color:var(--fg-2);font-size:12px;font-weight:600}
 .msg-acts:focus-within {opacity:1;pointer-events:auto}
 #super-composer {padding-bottom:max(20px,env(safe-area-inset-bottom));background:var(--bg)}
@@ -155,7 +176,7 @@ html[data-wp="1"] .thread {background:color-mix(in srgb,var(--bg) 38%,transparen
 .pi-tag {padding:2px 7px;background:var(--bg-2);color:var(--fg-2);white-space:nowrap}
 .pi-snippet {line-height:1.7;font-size:13px;margin-top:4px}
 .pi-opts {gap:8px;margin:10px 0 5px}
-.pi-opts .btn {font-size:12.5px!important;min-height:32px;height:auto!important;padding:6px 12px}
+.pi-opts .btn {font-size:12.5px;min-height:32px;max-width:100%;min-width:0;padding:6px 12px}
 .pi-foot {gap:10px;margin-top:6px}
 .pi-foot .btn {min-height:28px}
 .pi-time {font:12px var(--sans);font-variant-numeric:tabular-nums}

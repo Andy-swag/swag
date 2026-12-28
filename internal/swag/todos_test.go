@@ -69,7 +69,7 @@ func TestTodoOpenCountIncludesTasksAndTodos(t *testing.T) {
 		{ID: "td-2", Title: "Done item", Status: "done"},
 	})
 
-	if got := sp.todoOpenCountLocked(time.Now()); got != 2 {
+	if got := sp.todoOpenCount(0); got != 2 {
 		t.Fatalf("expected 2 open todos (1 todo + 1 active task), got %d", got)
 	}
 }
@@ -231,7 +231,7 @@ func TestTodoDispatchedLifecycleAndNoDoubleCount(t *testing.T) {
 		{ID: "td-1", Title: "固化脚本/流水线：预检", Source: "agent", Status: "open"},
 		{ID: "td-2", Title: "改进 Skill：deploy-flow", Source: "agent", Status: "open"},
 	})
-	if got := sp.todoOpenCountLocked(time.Now()); got != 2 {
+	if got := sp.todoOpenCount(0); got != 2 {
 		t.Fatalf("expected 2 open initially, got %d", got)
 	}
 
@@ -242,7 +242,7 @@ func TestTodoDispatchedLifecycleAndNoDoubleCount(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("batch dispatched failed: %d %s", rec.Code, rec.Body.String())
 	}
-	if got := sp.todoOpenCountLocked(time.Now()); got != 1 {
+	if got := sp.todoOpenCount(0); got != 1 {
 		t.Fatalf("expected 1 open after dispatching td-1, got %d", got)
 	}
 	list := loadTodos()

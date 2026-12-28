@@ -363,6 +363,9 @@ func (s *Server) superMemoryImport(w http.ResponseWriter, r *http.Request) {
 	sp.PullRemoteRouterMemory(r.Context(), false)
 	sp.memSync.Lock()
 	defer sp.memSync.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	res, err := applyMemoryZip(sp.memDir(), raw, replace, dryRun, sp.rememberMemoryBase)
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
@@ -371,7 +374,9 @@ func (s *Server) superMemoryImport(w http.ResponseWriter, r *http.Request) {
 	if !dryRun {
 		status := sp.refreshMemoryLocked(r.Context(), true)
 		res.Sync = &status
-		go sp.SyncMemoryMirrors(context.Background())
+		// Preserve the background retry only when the import is not yet synced.
+		retry := status.State != "synced" && status.State != "local"
+		go sp.syncMemoryMirrors(context.Background(), retry)
 	}
 	writeJSON(w, 200, res)
 }
