@@ -68,7 +68,7 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .nav-ico svg {width:19px;height:19px}
 .side .nav-item.active,.side .item.active {background:var(--bg);box-shadow:0 0 0 1px var(--line),var(--shadow-sm)}
 .side .active .name,.side .active .glyph {color:var(--accent)}
-.side .name {font-size:13.5px;font-weight:400}
+.side .name {font-size:14px;font-weight:400}
 .side .active .name {font-weight:500}
 .side .sub {font:12px/1.45 var(--sans);margin-top:3px}
 .side .item .sub {font-size:11.5px}
