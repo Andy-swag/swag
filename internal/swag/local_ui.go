@@ -2,6 +2,8 @@ package swag
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Andy-swag/swag/web"
@@ -87,6 +90,20 @@ func startLocalUI(ctx context.Context, addr, hub string) string {
 // auth-query (?t= / ?pair=), and SSE requests to the remote hub.
 func localUIHandler(staticFS fs.FS, proxy http.Handler) http.Handler {
 	fileServer := http.FileServer(http.FS(staticFS))
+	var etags sync.Map
+	etagFor := func(p string) string {
+		if v, ok := etags.Load(p); ok {
+			return v.(string)
+		}
+		b, err := fs.ReadFile(staticFS, p)
+		if err != nil {
+			return ""
+		}
+		sum := sha256.Sum256(b)
+		tag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		etags.Store(p, tag)
+		return tag
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 			r.URL.Query().Get("t") == "" && r.URL.Query().Get("pair") == "" &&
@@ -102,6 +119,13 @@ func localUIHandler(staticFS fs.FS, proxy http.Handler) http.Handler {
 				if statErr == nil && !fi.IsDir() {
 					w.Header().Set("Cache-Control", "no-cache")
 					w.Header().Set("X-Content-Type-Options", "nosniff")
+					if tag := etagFor(clean); tag != "" {
+						w.Header().Set("ETag", tag)
+						if r.Header.Get("If-None-Match") == tag {
+							w.WriteHeader(http.StatusNotModified)
+							return
+						}
+					}
 					fileServer.ServeHTTP(w, r)
 					return
 				}

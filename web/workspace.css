@@ -68,10 +68,8 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .nav-ico svg {width:19px;height:19px}
 .side .nav-item.active,.side .item.active {background:var(--bg);box-shadow:0 0 0 1px var(--line),var(--shadow-sm)}
 .side .active .name,.side .active .glyph {color:var(--accent)}
-.side .name {font-size:13.5px;font-weight:500}
-.side .active .name {font-weight:600}
-.side-scroll .item .name {font-weight:400}
-.side-scroll .item.active .name {font-weight:500}
+.side .name {font-size:13.5px;font-weight:400}
+.side .active .name {font-weight:500}
 .side .sub {font:12px/1.45 var(--sans);margin-top:3px}
 .side .item .sub {font-size:11.5px}
 .side .group {margin-top:20px}
@@ -87,7 +85,7 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 
 /* Conversation */
 .d-head {padding:14px 26px;min-height:72px;gap:10px;background:var(--silk)}
-.d-name {font-size:16px;font-weight:600;letter-spacing:-.02em}
+.d-name {font-size:15.5px;font-weight:500;letter-spacing:-.015em}
 .d-name .kind {font:500 11.5px var(--sans);letter-spacing:0;color:var(--fg-2);border:0;background:var(--bg-3);padding:3px 7px}
 .d-meta {font-size:12px;line-height:1.6;min-width:0;max-width:100%;gap:10px}
 .d-meta>* {min-width:0}
