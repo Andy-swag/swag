@@ -253,29 +253,23 @@ func (sp *Super) refreshMemoryLocked(ctx context.Context, force bool) memoryStat
 	if id == "" {
 		return sp.memSync.status
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	var r struct {
-		Files    map[string]string `json:"files"`
-		Complete bool              `json:"complete"`
-	}
-	if sp.s.nodeJSON(ctx, id, "GET", "/api/node/router-memory", nil, &r) != nil || r.Files == nil {
+	files, err := sp.routerSnapshot(ctx, id)
+	if err != nil {
 		return sp.memSync.status
 	}
 	send := func(name, old, text string, remove bool) error {
-		if !r.Complete {
-			return errors.New("请升级远端后同步")
-		}
 		return sp.sendMemoryVersion(ctx, id, name, old, text, remove)
 	}
-	conflicts, err := sp.mergeFiles(target, "router", sp.memDir(), r.Files, r.Complete, send)
+	conflicts, err := sp.mergeFiles(target, "router", sp.memDir(), files, true, send)
 	if len(conflicts) > 0 {
 		sp.memSync.conflicts = map[string]conflictVersion{}
 		for _, name := range conflicts {
-			sp.memSync.conflicts[name] = conflictVersion{Text: r.Files[name], Revision: fileRev(r.Files, name)}
+			sp.memSync.conflicts[name] = conflictVersion{Text: files[name], Revision: fileRev(files, name)}
 		}
 		sp.memSync.status = memoryStatus{State: "conflict", Conflicts: conflicts}
-	} else if err == nil && r.Complete {
+	} else if err == nil {
 		sp.memSync.status = memoryStatus{State: "synced"}
 	}
 	return sp.memSync.status

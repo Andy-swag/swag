@@ -153,6 +153,7 @@ func (s *Server) nodeRoutesExtra(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/node/quota", s.nodeQuota)
 	mux.HandleFunc("GET /api/node/context-usage", s.nodeContextUsage)
 	mux.HandleFunc("GET /api/node/router-memory", s.nodeRouterMemoryGet)
+	mux.Handle("POST /api/node/router-memory/diff", gzipMiddleware(http.HandlerFunc(s.nodeRouterMemoryDiff)))
 	mux.HandleFunc("POST /api/node/router-memory", s.nodeRouterMemorySave)
 }
 
@@ -448,6 +449,8 @@ func (s *Server) remoteContextUsage(ctx context.Context, machineID, kind, sessio
 
 // ---------------------------------------------------------------- hub helpers
 
+var errNodeRouteMissing = errors.New("node endpoint unavailable")
+
 func (s *Server) nodeJSON(ctx context.Context, machineID, method, path string, reqBody any, respOut any) error {
 	client, err := s.herdr.Client(machineID)
 	if err != nil {
@@ -479,6 +482,9 @@ func (s *Server) nodeJSON(ctx context.Context, machineID, method, path string, r
 	}
 	if len(raw) > maxSyncBodyBytes {
 		return errors.New("远端响应超过 16 MiB")
+	}
+	if resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == "404 page not found" {
+		return fmt.Errorf("%w: %s %s HTTP 404", errNodeRouteMissing, method, path)
 	}
 	if resp.StatusCode >= 300 {
 		var er struct {

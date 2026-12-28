@@ -107,3 +107,32 @@ func TestMemoryOfflineRecoveryAndConcurrentEdit(t *testing.T) {
 		t.Fatal("failed to sync selected copy", err)
 	}
 }
+
+func TestRouterMemoryDeltaVerifiesOmissions(t *testing.T) {
+	sp, d := remoteDreamFixture(t)
+	dir, err := sp.pushDreamWork(t.Context(), d.machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDreamTestFile(t, dir, "memory/notes/base.md", "updated")
+	writeDreamTestFile(t, dir, "memory/messages.md", "managed by Hub")
+	have, err := readSnapshotDir(sp.memDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have["notes/local.md"] = "only on Hub"
+	var delta memoryDelta
+	if err := sp.s.nodeJSON(t.Context(), d.machine, "POST", "/api/node/router-memory/diff", versions(have), &delta); err != nil {
+		t.Fatal(err)
+	}
+	if len(delta.Files) != 1 || delta.Files["notes/base.md"] != "updated" || len(delta.Removed) != 1 || delta.Removed[0] != "notes/local.md" {
+		t.Fatal("unchanged or Hub-managed file transferred, or deletion not represented")
+	}
+	if _, err := delta.restore(have); err != nil || len(have["notes/big.md"]) != 600*1024 {
+		t.Fatal("valid differential snapshot failed", err)
+	}
+	delete(have, "notes/big.md")
+	if _, err := delta.restore(have); err == nil {
+		t.Fatal("incomplete reconstruction accepted as authoritative")
+	}
+}
