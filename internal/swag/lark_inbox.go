@@ -172,10 +172,12 @@ func (q *larkDMInbox) drain(ctx context.Context) error {
 			continue
 		}
 		if !isAllowedOwnerLarkDM(ev, q.owner) {
+			_ = os.Remove(path)
 			continue
 		}
 		dm := larkInboundDM{MessageID: ev.MessageID, Text: extractLarkIMText(ev.MessageType, ev.Content), Owner: hashToken(q.owner)}
 		if dm.MessageID == "" || dm.Text == "" {
+			_ = os.Remove(path)
 			continue
 		}
 		delivered, attempted := acked[dm.MessageID]
@@ -201,7 +203,7 @@ func (q *larkDMInbox) drain(ctx context.Context) error {
 			failed = err
 			continue
 		}
-		if !attempted && q.bin != "" && q.current() {
+		if !attempted && q.bin != "" {
 			addLarkReaction(ctx, q.bin, dm.MessageID, "OK")
 		}
 	}

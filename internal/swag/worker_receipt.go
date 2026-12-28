@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -75,6 +76,37 @@ func (s *Server) nodeWorkerDelivery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, receipt)
 }
 
+const workerReceiptTTL = 7 * 24 * time.Hour
+
+var receiptPruneState = struct {
+	sync.Mutex
+	last time.Time
+}{}
+
+func pruneOldWorkerReceipts(dir string, now time.Time) {
+	receiptPruneState.Lock()
+	if !receiptPruneState.last.IsZero() && now.Sub(receiptPruneState.last) < time.Hour {
+		receiptPruneState.Unlock()
+		return
+	}
+	receiptPruneState.last = now
+	receiptPruneState.Unlock()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if !ent.Type().IsRegular() {
+			continue
+		}
+		info, err := ent.Info()
+		if err != nil || now.Sub(info.ModTime()) <= workerReceiptTTL {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, ent.Name()))
+	}
+}
+
 func (s *Server) receiptDir() string {
 	if s.sup != nil {
 		return filepath.Join(s.sup.dir, "worker-receipts")
@@ -97,6 +129,7 @@ func (s *Server) receiveWorkerPacket(ctx context.Context, p workerPacket) (worke
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return workerReceipt{}, err
 	}
+	pruneOldWorkerReceipts(dir, time.Now())
 	f, err := os.OpenFile(filepath.Join(dir, k.ID), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return workerReceipt{}, err
@@ -139,16 +172,17 @@ func (s *Server) receiveWorkerPacket(ctx context.Context, p workerPacket) (worke
 
 	if len(buf) == 0 && p.Prompt != "" {
 		if !s.workerAtPane(ctx, k, pane) {
-			return ack, nil
-		}
-		rejected, err := s.submitWorkerOnce(ctx, k, pane, k.marker()+strings.TrimSpace(p.Prompt))
-		switch {
-		case err == nil:
-			ack.Status = "received"
-		case rejected:
 			ack.Status = "rejected"
-		default:
-			return ack, nil
+		} else {
+			rejected, err := s.submitWorkerOnce(ctx, k, pane, k.marker()+strings.TrimSpace(p.Prompt))
+			switch {
+			case err == nil:
+				ack.Status = "received"
+			case rejected:
+				ack.Status = "rejected"
+			default:
+				return ack, nil
+			}
 		}
 	} else if s.workerTranscriptConfirms(ctx, k, pane) {
 		ack.Status = "received"

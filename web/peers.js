@@ -18,27 +18,20 @@
     ack: "已读",
   };
   const SCOPE_PRESETS = [
-    { label: "产线通知", text: "pipeline = 收到产线通知。" },
-    { label: "排期确认", text: "schedule = 已收到排期，稍后确认。" },
-    { label: "问候", text: "hello = 你好！" },
+    { label: "仅同步产线进展", text: "仅允许自动同步产线相关进展、批次状态与公开排障结论；涉及个人私事、未公开决策、内部敏感指标或凭证密钥一律暂停直发并弹审批卡" },
+    { label: "产线通知（固定）", text: "pipeline = 收到产线通知。" },
+    { label: "排期确认（固定）", text: "schedule = 已收到排期，稍后确认。" },
+    { label: "问候（固定）", text: "hello = 你好！" },
   ];
 
   function scopeError(scope) {
-    if (!scope.trim()) return "请至少填写一条固定回复。";
-    if (Array.from(scope).length > 400) return "固定回复规则合计不能超过 400 字。";
-    const topics = new Set();
-    for (const [idx, line] of scope.split("\n").entries()) {
-      if (!line.trim()) continue;
-      const match = line.trim().match(/^([a-z0-9][a-z0-9_-]{0,63})\s*=(.+)$/);
-      if (!match || !match[2].trim()) return `第 ${idx + 1} 行请填写「话题 ID = 固定回复原文」。话题 ID 限 1–64 位小写字母、数字、下划线和短横线，首位为字母或数字。`;
-      if (topics.has(match[1])) return `第 ${idx + 1} 行的话题 ID 重复，每个话题只能设置一条回复。`;
-      topics.add(match[1]);
-    }
+    if (!scope.trim()) return "请先填写允许自动放行的白名单范围或固定回复规则。";
+    if (Array.from(scope).length > 400) return "白名单规则合计不能超过 400 字。";
     return "";
   }
 
   function fixedRepliesActive(p) {
-    return p?.auto_approve_send && p.status === "active" && p.mode !== "notify" && !scopeError(p.sync_scope || "");
+    return !!(p?.auto_approve_send && p.status === "active" && p.mode !== "notify" && (p.sync_scope || "").trim());
   }
 
   let state = null;
@@ -545,21 +538,20 @@
                   </div>
                   <div class="peer-scope-box">
                     <div class="peer-scope-head">
-                      <span>固定回复白名单</span>
+                      <span>A2A 白名单自动放行（仅限网页端修改）</span>
                       <label class="peer-switch">
                         <input type="checkbox" data-scope-auto="${esc(p.id)}" ${p.auto_approve_send ? "checked" : ""}>
-                        <span>允许自动回复</span>
+                        <span>允许白名单自动回复</span>
                       </label>
                     </div>
-                    <div class="peer-sub">每行填写「话题 ID = 固定回复原文」。在对话中点击来信下方的话题即可复制 ID。</div>
-                    ${p.sync_scope && !p.auto_approve_send ? `<div class="peer-sub">当前逐条确认。旧版白名单保留原文，请按新格式检查后勾选并保存。</div>` : ""}
+                    <div class="peer-sub">支持自然语言范围白名单（如产线进展）或精确固定回复（「话题 ID = 固定回复原文」）。</div>
                     ${p.mode === "notify" ? `<div class="peer-sub">「仅留便签」模式不会触发自动回复。</div>` : ""}
                     <div class="peer-scope-presets">
                       ${SCOPE_PRESETS.map((pr, idx) => `<button type="button" class="peer-chip-btn" data-act="apply-scope-preset" data-id="${esc(p.id)}" data-preset="${idx}">+ ${esc(pr.label)}</button>`).join("")}
                     </div>
-                    <textarea class="peer-scope-input" rows="2" maxlength="400" data-scope-input="${esc(p.id)}" aria-label="固定回复规则" placeholder="hello = 你好！">${esc(p.sync_scope || "")}</textarea>
+                    <textarea class="peer-scope-input" rows="2" maxlength="400" data-scope-input="${esc(p.id)}" aria-label="白名单规则" placeholder="例如：仅允许自动同步产线进展与公开排障结论；或填写 hello = 你好！">${esc(p.sync_scope || "")}</textarea>
                     <div class="peer-scope-foot">
-                      <span class="peer-sub">仅当来信话题和回复原文都完全匹配时免确认。其他草稿会发到主对话，请你确认。</span>
+                      <span class="peer-sub">仅限回复对方来信且受密钥拦截与频控保护；超范围草稿仍会发到主对话请你确认。</span>
                       <button type="button" class="btn primary sm" data-act="save-scope" data-id="${esc(p.id)}">保存规则</button>
                     </div>
                   </div>

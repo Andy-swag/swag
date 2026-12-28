@@ -486,8 +486,8 @@ func TestPeerScopeApprovalAndPairingIsolation(t *testing.T) {
 	if _, err := db.Exec("UPDATE peers SET auto_approve_send=1, sync_scope=? WHERE id=?", rules, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if old, err := pm.GetPeer(p.ID); err != nil || old.AutoApproveSend || old.SyncScope != rules {
-		t.Fatal("a legacy description must be retained without silently enabling a new rule")
+	if old, err := pm.GetPeer(p.ID); err != nil || !old.AutoApproveSend || old.SyncScope != rules {
+		t.Fatal("existing enabled peer auto-approve flag should be preserved on read")
 	}
 	if _, _, err := pm.UpdatePeer(p.ID, peerUpdateOptions{AutoApproveSend: &auto, SyncScope: &rules}); err != nil {
 		t.Fatal(err)

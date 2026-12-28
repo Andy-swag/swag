@@ -65,7 +65,12 @@
     list.scrollTop = pos;
     if (focus?.dataset.worker) [...list.querySelectorAll("[data-worker]")].find(a=>a.dataset.worker===focus.dataset.worker)?.focus({preventScroll:true});
     if (focus?.matches("summary,[data-forget]")) list.querySelector(focus.matches("summary") ? "summary" : "[data-forget]")?.focus({preventScroll:true});
-    if (id) [...list.querySelectorAll("button")].find(b=>b.dataset.resolve===focus.dataset.resolve && b.closest("[data-receipt]").dataset.receipt===id)?.focus({preventScroll:true});
+    if (id) {
+      const box = [...list.querySelectorAll("[data-receipt]")].find(el=>el.dataset.receipt===id);
+      (focus?.dataset.resolve
+        ? [...(box?.querySelectorAll("[data-resolve]") || [])].find(b=>b.dataset.resolve===focus.dataset.resolve)
+        : box?.querySelector("a[href]"))?.focus({preventScroll:true});
+    }
     list.inert = !!pending || busy;
   }
   function reset() {
@@ -87,13 +92,15 @@
       const body = {id,action};
       if (action === "retry") body.confirm_not_received = true;
       const r = await request("/api/super/deliveries/resolve", {body,resolveDelivery:true});
-      note.textContent = ({received:"已核实收件。",queued:"已重新排队。",cancelled:"已取消本次投递。",uncertain:"仍未确认，已暂停自动重发。"})[r.status] || "请再次核对。";
+      if (dialog.open) {
+        note.textContent = ({received:"已核实收件。",queued:"已重新排队。",cancelled:"已取消本次投递。",uncertain:"仍未确认，已暂停自动重发。"})[r.status] || "请再次核对。";
+      }
     } catch(e) {
-      note.textContent = e.message;
+      if (dialog.open) note.textContent = e.message;
     } finally {
       busy = false;
       reset();
-      dialog.querySelector("[data-close]").focus({preventScroll:true});
+      if (dialog.open) dialog.querySelector("[data-close]").focus({preventScroll:true});
     }
   }
   dialog.onclick = e => {
@@ -125,6 +132,7 @@
   window.addEventListener("hashchange",()=>dialog.close());
   document.getElementById("crew").addEventListener("click",e=>{
     if (!e.target.closest("[data-activity]")) return;
+    if (!busy) note.textContent = "";
     dialog.showModal();
     details();
   });

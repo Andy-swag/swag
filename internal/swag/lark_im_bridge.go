@@ -163,7 +163,7 @@ func (q *larkDMInbox) forward(ctx context.Context, dm larkInboundDM) error {
 		OK        bool   `json:"ok"`
 		MessageID string `json:"message_id"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&result) != nil || !result.OK || result.MessageID != dm.MessageID {
+	if json.NewDecoder(resp.Body).Decode(&result) != nil || !result.OK || (result.MessageID != "" && result.MessageID != dm.MessageID) {
 		return fmt.Errorf("hub did not acknowledge delivery (HTTP %d)", resp.StatusCode)
 	}
 	return nil
@@ -201,7 +201,7 @@ func (s *Server) acceptLarkInboundDM(machine string, dm larkInboundDM) (bool, er
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	want := strings.TrimSpace(sp.st.Settings.LarkMachine)
-	if want == "" || want == "hub" {
+	if want == "" || want == "hub" || want == "local" {
 		want = "hub"
 	} else {
 		want = s.machineByName(want)

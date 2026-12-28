@@ -47,17 +47,22 @@ type approvalScope struct {
 }
 
 type approvalStore struct {
-	loaded bool
-	byTok  map[string]*approvalToken
-	byEnt  map[string]*approvalToken
+	loaded       bool
+	byTok        map[string]*approvalToken
+	byEnt        map[string]*approvalToken
+	chatMintUses map[string]int
 }
 
 func (sp *Super) ensureApprovalsLocked() *approvalStore {
 	if sp.approvals == nil {
 		sp.approvals = &approvalStore{
-			byTok: map[string]*approvalToken{},
-			byEnt: map[string]*approvalToken{},
+			byTok:        map[string]*approvalToken{},
+			byEnt:        map[string]*approvalToken{},
+			chatMintUses: map[string]int{},
 		}
+	}
+	if sp.approvals.chatMintUses == nil {
+		sp.approvals.chatMintUses = map[string]int{}
 	}
 	if sp.approvals.loaded {
 		return sp.approvals
@@ -170,11 +175,33 @@ func newApprovalTokenString() string {
 // Button text is chosen by the caller. A cancel or delegation button must
 // never issue a grant, even if it was supplied as the first option.
 func affirmativeApprovalOption(opt string) bool {
-	switch strings.ToLower(strings.TrimSpace(strings.TrimLeft(opt, "✅✔☑️ "))) {
-	case "确认", "同意", "批准", "允许", "发送", "确认发送", "同意发送", "确认以我身份发送",
-		"确认回复", "确认以我身份回复", "确认删除", "确认执行", "同意执行", "批准执行",
-		"yes", "approve", "confirm", "send", "confirm send", "confirm delete":
+	s := strings.ToLower(strings.TrimSpace(strings.TrimLeft(opt, "✅✔☑️ ")))
+	if s == "" {
+		return false
+	}
+	for _, neg := range []string{
+		"取消", "不发", "暂不", "不要", "拒绝", "先不", "别发", "放弃",
+		"你决定", "自行", "拍板", "交给",
+		"cancel", "reject", "deny", "abort", "skip", "later", "delegate",
+	} {
+		if strings.Contains(s, neg) {
+			return false
+		}
+	}
+	switch s {
+	case "确认", "同意", "批准", "允许", "发送", "回复", "执行", "删除",
+		"yes", "approve", "confirm", "send", "ok":
 		return true
+	}
+	for _, prefix := range []string{
+		"确认发送", "确认以我身份", "确认回复", "确认删除", "确认执行", "确认提交", "确认同步", "确认发",
+		"同意发送", "同意回复", "同意执行", "批准执行", "以我身份发送", "以我身份回复", "直接发送", "立即发送",
+		"发送给", "回复给",
+		"confirm ", "approve ", "send ",
+	} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
 	}
 	return false
 }
@@ -367,8 +394,94 @@ func (s *Server) superApprovalConsume(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// superApprovalMintHuman retrieves an existing card approval for older clients.
-// It never creates another grant, even if the most recent trigger is a chat.
+const humanTurnApprovalWindow = 15 * time.Minute
+
+// humanTextAuthorizesSend reports whether the owner's own chat turn contains
+// an explicit instruction or confirmation to send/reply/notify, rather than a
+// read-only inquiry (e.g. "查看进展").
+func humanTextAuthorizesSend(text string) bool {
+	s := strings.ToLower(strings.TrimSpace(text))
+	if s == "" {
+		return false
+	}
+	// If this is a quoted reply to a Swag message, inspect only the owner's reply line.
+	if idx := strings.LastIndex(s, "\n\n"); strings.HasPrefix(s, "[in reply to ") && idx >= 0 {
+		s = strings.TrimSpace(s[idx+2:])
+	}
+	if s == "" {
+		return false
+	}
+	for _, neg := range []string{"别发", "不要发", "暂不发", "先不发", "取消", "不回群", "暂不回", "别回", "don't send", "do not send", "cancel"} {
+		if strings.Contains(s, neg) {
+			return false
+		}
+	}
+	for _, kw := range []string{
+		"发送", "发吧", "发出去", "发给", "发一下", "发个", "发飞书", "发群", "发到", "直接发", "立刻发", "马上发", "帮我发", "代发",
+		"回复", "回群", "回她", "回他", "回一下", "转告", "通知", "同步给", "同步一下", "确认", "同意", "批准", "可以发", "行，发", "好的发",
+		"send", "reply", "notify", "confirm", "approve", "go ahead",
+	} {
+		if strings.Contains(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// consumeFreshHumanChatTurnLocked proves the active Hub turn is grounded in an
+// authentic owner `chat` message (within 15m) expressing send/confirm intent,
+// with no intervening `timer`, `peer:*`, `webhook:*`, or `external:*` trigger.
+func (sp *Super) consumeFreshHumanChatTurnLocked(now time.Time) (string, bool) {
+	if sp == nil || sp.routerInstructionsGuard != nil || sp.st == nil {
+		return "", false
+	}
+	var latestChat *Trigger
+	for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+		t := sp.st.Triggers[i]
+		if t == nil {
+			continue
+		}
+		src := strings.ToLower(strings.TrimSpace(t.Source))
+		switch src {
+		case "chat":
+			latestChat = t
+		case "worker", "system", "router", "":
+			continue
+		default:
+			// Intervening timer, peer:*, webhook:*, or external:* stops inheritance.
+			return "", false
+		}
+		if latestChat != nil {
+			break
+		}
+	}
+	if latestChat == nil || now.Sub(latestChat.At) > humanTurnApprovalWindow {
+		return "", false
+	}
+	if !humanTextAuthorizesSend(latestChat.Text) {
+		return "", false
+	}
+	st := sp.ensureApprovalsLocked()
+	if st.chatMintUses[latestChat.ID] >= 4 {
+		return "", false
+	}
+	st.chatMintUses[latestChat.ID]++
+	return latestChat.ID, true
+}
+
+func (sp *Super) hasFreshHumanSendTurn(now time.Time) bool {
+	if sp == nil {
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	_, ok := sp.consumeFreshHumanChatTurnLocked(now)
+	return ok
+}
+
+// superApprovalMintHuman first returns any active card approval matching the
+// requested scope, and otherwise mints a short-lived one-time token when the
+// human owner explicitly asked to send/confirm in a fresh chat turn.
 func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Action        string `json:"action"`
@@ -389,8 +502,9 @@ func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) 
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	now := time.Now()
+	st := sp.ensureApprovalsLocked()
 	var rec *approvalToken
-	for _, candidate := range sp.ensureApprovalsLocked().byEnt {
+	for _, candidate := range st.byEnt {
 		if candidate.Action != act || candidate.Target != tgt || candidate.PayloadSHA256 != sha ||
 			candidate.Status != "active" || !now.Before(candidate.ExpiresAt) || sp.st.Dismissed[candidate.EntryID] {
 			continue
@@ -399,20 +513,49 @@ func (s *Server) superApprovalMintHuman(w http.ResponseWriter, r *http.Request) 
 			rec = candidate
 		}
 	}
-	if rec == nil {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"ok":    false,
-			"code":  "approval_required",
-			"error": "没有与操作、收件人和正文匹配的有效确认。请用 swag reply --approval-action、--approval-target、--approval-body-file（或 --approval-sha256）和 --opt 发起确认卡，等待主人点选后再发送。",
+	if rec != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"token":          rec.Token,
+			"action":         rec.Action,
+			"target":         rec.Target,
+			"payload_sha256": rec.PayloadSHA256,
+			"entry_id":       rec.EntryID,
 		})
 		return
 	}
+	trigID, ok := sp.consumeFreshHumanChatTurnLocked(now)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":    false,
+			"code":  "approval_required",
+			"error": "没有与操作、收件人和正文匹配的有效确认，且当前不是主人明确发送的对话回合。请用 swag reply --approval-action、--approval-target、--approval-body-file（或 --approval-sha256）和 --opt 发起确认卡，等待主人点选后再发送。",
+		})
+		return
+	}
+	minted := &approvalToken{
+		Token:         newApprovalTokenString(),
+		EntryID:       "human:" + trigID,
+		Action:        act,
+		Target:        tgt,
+		PayloadSHA256: sha,
+		ApproveOption: "human_chat_turn",
+		Status:        "active",
+		CreatedAt:     now,
+		ActivatedAt:   now,
+		ExpiresAt:     now.Add(5 * time.Minute),
+	}
+	if err := sp.persistApprovalLocked(minted); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "保存审批状态失败，未放行"})
+		return
+	}
+	st.byTok[minted.Token] = minted
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
-		"token":          rec.Token,
-		"action":         rec.Action,
-		"target":         rec.Target,
-		"payload_sha256": rec.PayloadSHA256,
-		"entry_id":       rec.EntryID,
+		"token":          minted.Token,
+		"action":         minted.Action,
+		"target":         minted.Target,
+		"payload_sha256": minted.PayloadSHA256,
+		"trigger_id":     trigID,
 	})
 }

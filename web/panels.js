@@ -1174,18 +1174,27 @@
 
     // The stream carries summaries. Remove resolved actions immediately and
     // fetch the full body only for a new ID. Late HTTP replies must not reopen it.
-    const responding = new Set(), dismissed = new Set();
+    const responding = new Set(), dismissed = new Set(), confirmedAbsent = new Set();
     let latest = null, fetching = false, fetchAgain = false;
     let reloadSeq = 0, fullSeq = 0, pendingSeq = 0;
     const current = () => body._autoGen === gen && body._syncTodos === updatePending;
     const reconcile = list => list.filter(p => !dismissed.has(p.id) && (!latest || latest.has(p.id)))
       .map(p => latest ? { ...p, quiet: !!latest.get(p.id).quiet } : p);
+    const hasMissingPending = () => {
+      if (!latest) return false;
+      const known = new Set(pending.map(p => p.id));
+      for (const id of latest.keys()) {
+        if (!dismissed.has(id) && !known.has(id) && !confirmedAbsent.has(id)) return true;
+      }
+      return false;
+    };
     const silentReload = async (cardsOnly = false) => {
       const seq = ++reloadSeq;
       if (!cardsOnly) fullSeq = seq;
+      const snapshotIDs = latest ? [...latest.keys()] : [];
       try {
         const fresh = await api("/api/super/todos");
-        if (!current() || seq < fullSeq || (cardsOnly && seq < pendingSeq)) return;
+        if (!current() || seq < fullSeq || (cardsOnly && seq < pendingSeq)) return false;
         if (!cardsOnly) {
           todos = fresh.todos || [];
           liveTasks = fresh.live_tasks || [];
@@ -1197,10 +1206,18 @@
         if (seq > pendingSeq) {
           pending = reconcile(fresh.pending || []);
           pendingSeq = seq;
+          const got = new Set(pending.map(p => p.id));
+          for (const id of snapshotIDs) {
+            if (!got.has(id)) confirmedAbsent.add(id);
+            else confirmedAbsent.delete(id);
+          }
         }
         syncTodoBadge();
         paint();
-      } catch {}
+        return true;
+      } catch {
+        return false;
+      }
     };
     async function updatePending(next) {
       if (!current()) return;
@@ -1208,22 +1225,24 @@
         if (SwagTodoGroups.syncWorkers(liveTasks, getAgents()) && todoFilter !== "docs") paint();
         return;
       }
-      const prior = latest;
       latest = new Map(next.map(p => [p.id, p]));
-      const known = new Set(pending.map(p => p.id));
+      for (const id of [...confirmedAbsent]) {
+        if (!latest.has(id)) confirmedAbsent.delete(id);
+      }
       const changed = pending.some(p => !latest.has(p.id) || !!latest.get(p.id).quiet !== !!p.quiet);
       if (changed) {
         pending = reconcile(pending);
         syncTodoBadge();
         paint();
       }
-      if (!next.some(p => !dismissed.has(p.id) && !known.has(p.id) && !prior?.has(p.id))) return;
+      if (!hasMissingPending()) return;
       if (fetching) { fetchAgain = true; return; }
       fetching = true;
       do {
         fetchAgain = false;
-        await silentReload(true);
-      } while (current() && fetchAgain && pending.length < latest.size);
+        const ok = await silentReload(true);
+        if (!ok) break;
+      } while (current() && fetchAgain && hasMissingPending());
       fetching = false;
     }
 
@@ -1232,6 +1251,11 @@
       const prevScroll = body.scrollTop;
       const activeSearch = document.activeElement?.id === "td-search";
       const prevPos = activeSearch ? document.activeElement.selectionStart : null;
+      const openPreviews = new Set(
+        [...body.querySelectorAll(".pi-card[data-pend-card] .approval-preview details[open]")]
+          .map(el => el.closest("[data-pend-card]")?.dataset.pendCard)
+          .filter(Boolean),
+      );
 
       const q = todoQuery.trim().toLowerCase();
       const matchQ = (s) => !q || String(s || "").toLowerCase().includes(q);
@@ -1300,7 +1324,7 @@
         const optsHTML = (p.options || []).length && (!p.quiet || isOpen)
           ? `<div class="pi-opts">${p.options.map(o => `<button type="button" class="btn small" data-td-reply-re="${esc(p.id)}" data-td-reply-opt="${esc(o)}" ${responding.has(p.id) ? "disabled" : ""}>${esc(o)}</button>`).join("")}</div>`
           : "";
-        return {key:"pending:"+p.id, lane:p.quiet ? "later" : "need", html:`<div class="pi-card ${isOpen ? "is-open" : ""}">
+        return {key:"pending:"+p.id, lane:p.quiet ? "later" : "need", html:`<div class="pi-card ${isOpen ? "is-open" : ""}" data-pend-card="${esc(p.id)}">
           <div class="pi-avatar pi-av-agent">${SwagUI.sensitive(p) ? "审" : "选"}</div>
           <div class="pi-body">
             <div class="pi-top">
@@ -1524,6 +1548,12 @@
       </div>`;
 
       body.scrollTop = prevScroll;
+      if (openPreviews.size) {
+        for (const el of body.querySelectorAll(".pi-card[data-pend-card] .approval-preview details")) {
+          const cid = el.closest("[data-pend-card]")?.dataset.pendCard;
+          if (cid && openPreviews.has(cid)) el.open = true;
+        }
+      }
       if (activeSearch) {
         const s = body.querySelector("#td-search");
         if (s) { s.focus({ preventScroll:true }); if (prevPos != null) s.setSelectionRange(prevPos, prevPos); }

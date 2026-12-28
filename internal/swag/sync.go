@@ -676,7 +676,7 @@ func (s *Server) resolveLarkMachine() (string, string) {
 		return "", ""
 	}
 	want := strings.TrimSpace(s.sup.settings().LarkMachine)
-	if want == "" || want == "hub" {
+	if want == "" || want == "hub" || want == "local" {
 		return "", ""
 	}
 	id := s.machineByName(want)

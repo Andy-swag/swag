@@ -44,14 +44,25 @@ func (sp *Super) retireWorkerTargetsLocked(w *Worker) {
 	for _, th := range sp.st.Threads {
 		th.Subscribers = remove(th.Subscribers, w.Name)
 	}
+	for id, d := range sp.st.workerDeliveries {
+		if d.sameInstance(w) {
+			delete(sp.st.workerDeliveries, id)
+		}
+	}
 	for _, t := range sp.st.Triggers {
-		if t.Status != "queued" || !contains(t.Targets, w.Name) {
+		if (t.Status != "queued" && t.Status != "confirming") || !contains(t.Targets, w.Name) {
 			continue
+		}
+		if t.Status == "confirming" {
+			t.DeliveryID = ""
 		}
 		if t.ID == w.BriefID {
 			t.Status = "ignored"
 		} else {
 			t.Targets = replace(t.Targets, w.Name, routerName)
+			if t.Status == "confirming" {
+				t.Status = "queued"
+			}
 		}
 	}
 	sp.clearWorkerMissLocked(w.Name)

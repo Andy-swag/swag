@@ -177,7 +177,13 @@ func (s *Server) superStateForStream(ctx context.Context, stream *activityStream
 		es = es[len(es)-200:]
 		v.Earlier = true
 	}
-	v.Entries = append([]*Entry{}, es...)
+	v.Entries = make([]*Entry, len(es))
+	for i, e := range es {
+		if e != nil {
+			cp := *e
+			v.Entries[i] = &cp
+		}
+	}
 	now := time.Now()
 	v.Pending = sp.pendingLocked(now)
 	if v.Pending == nil {
@@ -849,6 +855,7 @@ func (s *Server) superSaveSettings(w http.ResponseWriter, r *http.Request) {
 			ns.RotatePct = -1
 		}
 		ns.WorkerMachine = s.machineByName(ns.WorkerMachine)
+		ns.LarkMachine = s.machineByName(ns.LarkMachine)
 		if ns.WorkerMachine == "" {
 			// Paths on other computers are resolved there, against their home.
 			ns.WorkerCwd = s.expand(ns.WorkerCwd)
@@ -1053,15 +1060,24 @@ func feishuEvent(p map[string]any) (thread, from, text, idem string) {
 }
 
 // machineByName accepts a machine id or its display name ("" or "hub" = the
-// hub's own machine).
+// hub's own machine). Falls back to paired devices when a node's tunnel is offline.
 func (s *Server) machineByName(n string) string {
 	n = strings.TrimSpace(n)
 	if n == "" || n == "hub" || n == "local" {
 		return ""
 	}
-	for _, m := range s.herdr.Machines() {
-		if m.ID == n || strings.EqualFold(m.Name, n) {
-			return m.ID
+	if s.herdr != nil {
+		for _, m := range s.herdr.Machines() {
+			if m.ID == n || strings.EqualFold(m.Name, n) {
+				return m.ID
+			}
+		}
+	}
+	if s.auths != nil {
+		for _, d := range s.auths.list() {
+			if d.Kind == "machine" && (d.ID == n || strings.EqualFold(d.Name, n)) {
+				return d.ID
+			}
 		}
 	}
 	return n

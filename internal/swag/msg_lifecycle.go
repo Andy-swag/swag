@@ -68,7 +68,7 @@ func (sp *Super) computeMsgStatesLocked(now time.Time, routerWorking bool) map[s
 		}
 	}
 	answered := map[string]bool{}
-	var unquoted time.Time
+	var latestUnquoted time.Time
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		e := sp.st.Entries[i]
 		if e == nil || e.Thread != mainThread {
@@ -77,8 +77,8 @@ func (sp *Super) computeMsgStatesLocked(now time.Time, routerWorking bool) map[s
 		if e.Role == "swag" {
 			if e.Re != nil {
 				answered[e.Re.Entry] = true
-			} else {
-				unquoted = e.At
+			} else if e.At.After(latestUnquoted) {
+				latestUnquoted = e.At
 			}
 			continue
 		}
@@ -92,11 +92,15 @@ func (sp *Super) computeMsgStatesLocked(now time.Time, routerWorking bool) map[s
 			out[e.ID] = "queued"
 			continue
 		}
-		if !unquoted.IsZero() && !unquoted.Before(deliveredByRef[e.ID]) {
-			unquoted = time.Time{}
+		delAt, hasDel := deliveredByRef[e.ID]
+		refAt := e.At
+		if hasDel {
+			refAt = delAt
+		}
+		if !latestUnquoted.IsZero() && !latestUnquoted.Before(refAt) {
 			continue
 		}
-		if delAt, ok := deliveredByRef[e.ID]; ok {
+		if hasDel {
 			if routerWorking || now.Sub(delAt) < 90*time.Second {
 				out[e.ID] = "processing"
 			} else if now.Sub(e.At) < 2*time.Hour {

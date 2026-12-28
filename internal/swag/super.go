@@ -329,7 +329,7 @@ func (sp *Super) tick(parent context.Context) {
 			continue
 		}
 		a, alive := live[w.Name]
-		if sp.deliveryPendingLocked(w) || !sp.reconcileWorkerStartLocked(w, a, alive, now) {
+		if sp.deliveryBusyLocked(w) || !sp.reconcileWorkerStartLocked(w, a, alive, now) {
 			continue
 		}
 		if !alive {

@@ -39,7 +39,9 @@ func (sp *Super) setEntrySuggest(entryID, raw string) {
 	defer sp.mu.Unlock()
 	for i := len(sp.st.Entries) - 1; i >= 0; i-- {
 		if sp.st.Entries[i].ID == entryID {
-			sp.st.Entries[i].Suggest = sg
+			cp := *sp.st.Entries[i]
+			cp.Suggest = sg
+			sp.st.Entries[i] = &cp
 			sp.changed()
 			return
 		}

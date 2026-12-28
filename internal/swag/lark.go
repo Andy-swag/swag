@@ -630,10 +630,18 @@ func (s *Server) acceptLarkReply(reID, opt string, button bool) (bool, error) {
 			return false, errLarkCardUnavailable
 		}
 	}
+	entryN, trigN, notifyN, thTrigN := sp.snapshotReplyCursorLocked(mainThread)
 	e := sp.addEntryReLocked("user", mainThread, opt, "", "", re)
 	e.RequestID = requestID
 	sp.ingestLocked("chat", mainThread, "you", text, "", "", e.ID)
-	return false, sp.flushLocked()
+	if err := sp.flushLocked(); err != nil {
+		sp.rollbackReplyLocked(entryN, trigN, notifyN, mainThread, thTrigN)
+		if grant != nil {
+			_ = sp.revokeApprovalLocked(reID)
+		}
+		return false, err
+	}
+	return false, nil
 }
 
 func (s *Server) superLarkTest(w http.ResponseWriter, r *http.Request) {

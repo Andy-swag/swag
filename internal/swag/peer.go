@@ -1057,7 +1057,7 @@ func scanPeer(scan func(dest ...any) error) (*Peer, error) {
 	); err != nil {
 		return nil, err
 	}
-	p.AutoApproveSend = autoApproveInt == peerFixedReplyGrant
+	p.AutoApproveSend = autoApproveInt != 0
 	_ = json.Unmarshal([]byte(addrsRaw), &p.Addrs)
 	if p.Addrs == nil {
 		p.Addrs = []string{}
@@ -1266,7 +1266,7 @@ func peerToView(p *Peer, todayCount int) PeerView {
 		Mode:            p.Mode,
 		Status:          p.Status,
 		LinkMode:        normalizePeerLinkMode(p.LinkMode),
-		AutoApproveSend: p.AutoApproveSend && len(peerReplyRules(p.SyncScope)) > 0,
+		AutoApproveSend: p.AutoApproveSend && strings.TrimSpace(p.SyncScope) != "",
 		SyncScope:       p.SyncScope,
 		ProtocolVer:     p.ProtocolVer,
 		TodayCount:      todayCount,
@@ -2178,8 +2178,8 @@ func (pm *PeerManager) UpdatePeer(id string, opts peerUpdateOptions) (*PeerView,
 			return nil, http.StatusBadRequest, fmt.Errorf("白名单不能超过 400 字")
 		}
 	}
-	if (opts.SyncScope != nil || opts.AutoApproveSend != nil) && p.AutoApproveSend && len(peerReplyRules(p.SyncScope)) == 0 {
-		return nil, http.StatusBadRequest, fmt.Errorf("请按「topic-id = 固定回复原文」填写白名单，每行一个不同话题。话题 ID 限 1–64 位小写字母、数字、下划线和短横线，首位为字母或数字")
+	if (opts.SyncScope != nil || opts.AutoApproveSend != nil) && p.AutoApproveSend && strings.TrimSpace(p.SyncScope) == "" {
+		return nil, http.StatusBadRequest, fmt.Errorf("启用自动放行前，请先填写允许自动同步的白名单范围或固定回复规则")
 	}
 	p.UpdatedAt = pm.now().Unix()
 	if err := pm.savePeer(p); err != nil {

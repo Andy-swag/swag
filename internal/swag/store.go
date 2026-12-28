@@ -367,6 +367,20 @@ func (st *State) trim() {
 	if n := len(st.Pinned); n > maxPinned {
 		st.Pinned = append([]string(nil), st.Pinned[n-maxPinned:]...)
 	}
+	if len(st.Dismissed) > 1000 {
+		keep := make(map[string]bool, len(st.Entries)+len(st.olderPending))
+		for _, e := range st.Entries {
+			if e != nil && st.Dismissed[e.ID] {
+				keep[e.ID] = true
+			}
+		}
+		for _, e := range st.olderPending {
+			if e != nil && st.Dismissed[e.ID] {
+				keep[e.ID] = true
+			}
+		}
+		st.Dismissed = keep
+	}
 	for _, th := range st.Threads {
 		if n := len(th.Triggers); n > 60 {
 			th.Triggers = append([]string(nil), th.Triggers[n-60:]...)

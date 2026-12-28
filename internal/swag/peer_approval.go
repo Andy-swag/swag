@@ -37,6 +37,26 @@ func (p *Peer) allowedPeerReply(topic string) string {
 	return peerReplyRules(p.SyncScope)[topic]
 }
 
+// peerScopeAllowsDraft returns true when the owner explicitly enabled A2A
+// auto-reply in Web UI with a non-empty sync_scope:
+//   - If sync_scope parses as exact "topic = fixed_reply" rules, enforce strict
+//     topic and verbatim body match.
+//   - Otherwise (natural-language scope allowlist set by the owner in Web UI),
+//     allow replies to non-ack inbound messages on the same topic (outbound
+//     secret-leak scanning and rate limiting still apply).
+func (p *Peer) peerScopeAllowsDraft(draft PeerInboxPayload, prev *PeerMessage) bool {
+	if !p.AutoApproveSend || p.Mode == "notify" || p.Status != "active" || strings.TrimSpace(p.SyncScope) == "" {
+		return false
+	}
+	if prev == nil || prev.Kind == "ack" || draft.Kind != "reply" || draft.Hop != prev.Hop+1 || draft.TopicID != prev.TopicID {
+		return false
+	}
+	if rules := peerReplyRules(p.SyncScope); len(rules) > 0 {
+		return draft.Subject == "" && draft.Body == rules[draft.TopicID]
+	}
+	return true
+}
+
 // The plain ask form retains the published sha256(body) contract. For a reply
 // or a custom envelope, also bind every caller-controlled field on the wire.
 func peerApprovalSHA(draft PeerInboxPayload) string {
@@ -100,8 +120,7 @@ func (pm *PeerManager) authorizePeerDraft(p *Peer, draft PeerInboxPayload, prev 
 	if !req.Confirm {
 		return http.StatusForbidden, fmt.Errorf("未发送。请使用 --confirm 提交草稿，或用 --approval-token 发送主人已确认的草稿")
 	}
-	if prev == nil || prev.Kind == "ack" || draft.Kind != "reply" || draft.Hop != prev.Hop+1 ||
-		draft.TopicID != prev.TopicID || draft.Subject != "" || draft.Body != p.allowedPeerReply(draft.TopicID) {
+	if !p.peerScopeAllowsDraft(draft, prev) && (pm.sp == nil || !pm.sp.hasFreshHumanSendTurn(now)) {
 		return pm.requestPeerApproval(p, draft)
 	}
 	if allowed, wait := pm.allowAutoSend(p.ID, now); !allowed {

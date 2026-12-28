@@ -47,6 +47,15 @@ func (sp *Super) deliveryPendingLocked(w *Worker) bool {
 	return false
 }
 
+func (sp *Super) deliveryBusyLocked(w *Worker) bool {
+	for _, d := range sp.st.workerDeliveries {
+		if d.sameInstance(w) && d.busy {
+			return true
+		}
+	}
+	return false
+}
+
 func (sp *Super) canRetryDeliveryLocked(d *workerDelivery) bool {
 	w := sp.st.Workers[d.Key.Worker]
 	return d.sameInstance(w) && !w.Ended && !w.hibernating && sp.machineOnline(w.Machine) &&
