@@ -22,7 +22,8 @@ if [[ "${1:-}" == "--live" ]]; then
   : "${SWAG_HUB_URL:?Set SWAG_HUB_URL to the deployed Hub URL}"
   echo "==> [live] verifying Hub & local UI + memory mirror"
   for url in "${SWAG_HUB_URL%/}" http://127.0.0.1:17788; do
-    for file in index.html workspace.css app.css app.js activity.js attention.js session-list.js chat_engine.js approval-preview.js approval-preview.css todo-groups.js todo-groups.css panels.js peers.js wallpaper.js workspace.js icon.svg signature.svg petals.svg manifest.webmanifest; do
+    for file in index.html workspace.css app.css app.js activity.js attention.js session-list.js chat_engine.js approval-preview.js approval-preview.css todo-groups.js todo-groups.css panels.js peers.js wallpaper.js workspace.js \
+        icon.svg signature.svg petals.svg manifest.webmanifest icon-512.png app-icon-{192,512}.png app-icon-maskable-{192,512}.png; do
       path="$file"
       if [[ "$file" == index.html ]]; then path=""; fi
       curl --max-time 20 -fsS "$url/$path" | cmp - "web/$file"

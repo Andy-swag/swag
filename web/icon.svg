@@ -1,17 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="porcelain" x1="18" y1="0" x2="48" y2="64" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fffdfc"/><stop offset=".46" stop-color="#ffedf2"/><stop offset="1" stop-color="#ffcadd"/>
+    <linearGradient id="onyx" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#303030"/>
+      <stop offset=".65" stop-color="#0c0c0c"/>
+      <stop offset="1" stop-color="#030303"/>
     </linearGradient>
-    <linearGradient id="ink" x1="38" y1="9" x2="23" y2="55" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fc94ac"/><stop offset=".35" stop-color="#d94174"/><stop offset=".68" stop-color="#bd275f"/><stop offset="1" stop-color="#ec779a"/>
+    <linearGradient id="silver" x1="0" y1="1" x2=".1" y2="0">
+      <stop stop-color="#ababab"/>
+      <stop offset=".3" stop-color="#f1f1f1"/>
+      <stop offset=".7" stop-color="#fff"/>
     </linearGradient>
-    <linearGradient id="silk" x1="22" y1="22" x2="43" y2="42" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#b4245a"/><stop offset=".46" stop-color="#f9789b"/><stop offset="1" stop-color="#cc2c62"/>
-    </linearGradient>
+    <path id="wing" fill="url(#silver)" d="M53 11C31 11 17 15.4 14 25.5C12.4 31.5 16 35 21.5 36.5L40.5 24.7L24 27.7C26 23.2 32 22 39 21.4L46 21Z"/>
   </defs>
-  <rect width="64" height="64" rx="18" fill="url(#porcelain)"/>
-  <rect x=".6" y=".6" width="62.8" height="62.8" rx="17.4" stroke="#fff" stroke-opacity=".76" stroke-width="1.2"/>
-  <path fill="url(#ink)" d="M39 21C44 16 44 14 40 15 31 16 21 24 28 27L40 32C58 40 41 54 23 54 5 54 8 40 24 38 16 43 15 49 24 48 35 47 43 41 36 38L23 33C6 26 25 10 42 10 56 10 52 20 39 21Z"/>
-  <path fill="url(#silk)" d="M17 25C18 28 20 31 26 33L36 38C40 40 39 42 37 44 46 40 47 35 40 32L28 27C24 25 25 22 29 19 23 21 18 23 17 25Z"/>
+  <rect width="64" height="64" rx="17" fill="url(#onyx)"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="16.5" stroke="#fff" stroke-opacity=".14"/>
+  <use href="#wing"/>
+  <use href="#wing" transform="rotate(180 32 32)"/>
 </svg>

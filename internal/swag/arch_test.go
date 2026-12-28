@@ -73,7 +73,8 @@ func TestArchNoHardcodedSecrets(t *testing.T) {
 				t.Fatalf("read %s: %v", p, err)
 			}
 			if loc := re.FindIndex(b); loc != nil {
-				t.Errorf("%s contains hardcoded secret pattern %q", filepath.Join(filepath.Base(dir), e.Name()), string(b[loc[0]:loc[1]]))
+				line := 1 + strings.Count(string(b[:loc[0]]), "\n")
+				t.Errorf("%s:%d contains a hardcoded credential (value redacted)", filepath.Join(filepath.Base(dir), e.Name()), line)
 			}
 		}
 	}

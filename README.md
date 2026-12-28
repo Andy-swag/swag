@@ -129,7 +129,8 @@ Swag's `/api/peer/*` engine speaks the same wire protocol as Collie v0.5+ (suppo
 ## Quick Start
 
 ```bash
-# 1. Verify (go vet, race tests, AST architectural guardrails, JS syntax checks)
+# 1. Enable the repository's Git hooks once per clone, then verify
+./scripts/install-hooks.sh
 ./scripts/verify.sh
 
 # 2. Build a single self-contained binary (Go 1.24+, zero Node build step)
@@ -143,6 +144,16 @@ swag pair --computer    # One-time join command for another machine
 
 > Rolling out to a remote Linux Hub over SSH:
 > `SWAG_HUB_SSH=your-hub-host ./scripts/deploy-devbox.sh`
+
+### Before publishing
+
+The offline check uses Git and Node.js. Run `node scripts/check-sensitive.cjs verify` to check the index and working tree, including non-ignored untracked files. The full verification suite runs this first.
+
+The hooks check staged files, Git identities, commit messages and outgoing history. They stop a push when a rule matches, even if a later commit removed the value. Fix the affected commits before retrying. Rotate any credential that has already been exposed.
+
+For private project or machine names, put one literal substring per line in `$(git rev-parse --git-common-dir)/swag-private-terms`. Matching ignores case. Blank lines and lines starting with `#` are ignored. Keep this list local. Do not put credentials in it.
+
+The installer only changes this clone. If you already use hooks, chain the scripts under `.githooks/` from your existing hooks. Local checks can be bypassed and cannot identify every secret, so review the staged diff too.
 
 ---
 

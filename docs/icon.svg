@@ -1,23 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="pearl" x1="16" y1="0" x2="41" y2="64" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fffafa"/><stop offset=".52" stop-color="#ffeaf1"/><stop offset="1" stop-color="#ffc5d9"/>
+    <linearGradient id="onyx" x1="0" y1="0" x2=".4" y2="1">
+      <stop stop-color="#303030"/>
+      <stop offset=".65" stop-color="#0c0c0c"/>
+      <stop offset="1" stop-color="#030303"/>
     </linearGradient>
-    <linearGradient id="rose" x1="15" y1="31" x2="43" y2="10" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#b20f52"/><stop offset=".46" stop-color="#ec376d"/><stop offset="1" stop-color="#ff8b9d"/>
+    <linearGradient id="silver" x1="0" y1="1" x2=".1" y2="0">
+      <stop stop-color="#ababab"/>
+      <stop offset=".3" stop-color="#f1f1f1"/>
+      <stop offset=".7" stop-color="#fff"/>
     </linearGradient>
-    <linearGradient id="berry" x1="47" y1="31" x2="22" y2="53" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#a00b50"/><stop offset=".56" stop-color="#d71f63"/><stop offset="1" stop-color="#f55382"/>
-    </linearGradient>
-    <linearGradient id="link" x1="16" y1="28" x2="47" y2="36" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#be105f"/><stop offset=".38" stop-color="#ef386f"/><stop offset="1" stop-color="#ff849b"/>
-    </linearGradient>
+    <path id="wing" fill="url(#silver)" d="M53 11C31 11 17 15.4 14 25.5C12.4 31.5 16 35 21.5 36.5L40.5 24.7L24 27.7C26 23.2 32 22 39 21.4L46 21Z"/>
   </defs>
-  <rect width="64" height="64" rx="18" fill="url(#pearl)"/>
-  <rect x=".6" y=".6" width="62.8" height="62.8" rx="17.4" stroke="white" stroke-opacity=".58" stroke-width="1.2"/>
-  <g transform="rotate(-14 32 32)">
-    <path d="M15 25c0-7.18 5.82-13 13-13h20a1 1 0 0 1 1 1 10 10 0 0 1-10 10H28a2 2 0 0 0-2 2c0 1.1.9 2 2 2l-4 6-7-1a13 13 0 0 1-2-7Z" fill="url(#rose)"/>
-    <path d="M49 39c0 7.18-5.82 13-13 13H16a1 1 0 0 1-1-1 10 10 0 0 1 10-10h11a2 2 0 0 0 0-4l4-6 7 1a13 13 0 0 1 2 7Z" fill="url(#berry)"/>
-    <path d="M15 25c0 7.18 5.82 13 13 13h8c7 0 10.6 3.2 11.2 7.6A13 13 0 0 0 36 26h-8c-7 0-10.6-3.2-11.2-7.6A13 13 0 0 0 15 25Z" fill="url(#link)"/>
-  </g>
+  <rect width="64" height="64" rx="17" fill="url(#onyx)"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="16.5" stroke="#fff" stroke-opacity=".14"/>
+  <use href="#wing"/>
+  <use href="#wing" transform="rotate(180 32 32)"/>
 </svg>

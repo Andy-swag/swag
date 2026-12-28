@@ -27,7 +27,7 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 }
 .side-head {padding:19px 17px 15px 22px;min-height:68px}
 .brand {gap:9px}
-.brand img {width:35px;height:35px;box-shadow:0 1px 2px #86224212,0 4px 10px #ad436218;border-radius:10px}
+.brand img {width:35px;height:35px;box-shadow:0 1px 2px #0002,0 3px 8px #0001;border-radius:26%}
 @supports (mask-image:url("/signature.svg")) {
   .brand span,.login-card h1,.mobile-wordmark {
     display:block;width:88px;height:42px;margin-block:-4px;

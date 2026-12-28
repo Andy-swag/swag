@@ -24,3 +24,4 @@ Executable map of Swag's core capabilities, boundaries, and verification command
 | **Native Quota & Multi-Provider Pool** | `quota.go` (`superQuota`, `nodeQuota`), `pool.go` (`poolResponses`, `superPoolProbe`) | `web/panels.js` (`renderPool`) | `TestParseCodexLatestQuota` · `TestPoolFailoverAndCooldown` |
 | **Recent Session Archive** | `usage.go` (`superArchive`), `store.go` (`ArchivedSessions`) | `web/app.js` (`#x-archive`, `.side-arch`) | `POST /api/super/archive` |
 | **Codebase Architecture Guardrails** | `internal/swag/arch_test.go` | `scripts/verify.sh` | `./scripts/verify.sh --live` |
+| **Pre-publication privacy checks** | `scripts/check-sensitive.cjs` | `.githooks/`, `scripts/install-hooks.sh` | `node --test scripts/check-sensitive.test.cjs` |
