@@ -457,7 +457,7 @@
                 </div>
               </div>
               <div class="peer-actions">
-                <select class="peer-select" data-approve-mode="${esc(p.id)}" title="接待级别">
+                <select class="peer-select" data-pick="compact" data-approve-mode="${esc(p.id)}" title="接待级别">
                   <option value="notify">仅留便签</option>
                   <option value="advise" selected>只读咨询</option>
                   <option value="propose">方案提议</option>
@@ -522,7 +522,7 @@
                 <div class="peer-drawer">
                   <div class="peer-drawer-row">
                     <span>接待级别（对方来信时 Swag 的权限）</span>
-                    <select class="peer-select" data-act="set-mode" data-id="${esc(p.id)}">
+                    <select class="peer-select" data-pick="compact" data-act="set-mode" data-id="${esc(p.id)}">
                       ${["notify", "advise", "propose"].map((m) => `<option value="${m}" ${p.mode === m ? "selected" : ""}>${MODE_LABEL[m]} — ${MODE_DESC[m]}</option>`).join("")}
                     </select>
                   </div>
@@ -634,7 +634,7 @@
           <div class="peer-add-controls">
             <label class="peer-mode-pick">
               <span>给 TA 的默认接待级别</span>
-              <select id="peer-pair-mode" class="peer-select">
+              <select id="peer-pair-mode" class="peer-select" data-pick="compact">
                 <option value="notify">仅留便签（不唤醒 Swag）</option>
                 <option value="advise" selected>只读咨询（推荐 · 回信需你确认）</option>
                 <option value="propose">方案提议（回信与执行均需确认）</option>
@@ -710,7 +710,7 @@
         <div class="peer-banner-slot peer-chat-banner-slot">${bannerHTML()}</div>
         <div class="peer-chat-list">${renderChatMessagesHTML(chatMsgs)}</div>
         <form class="peer-chat-compose" id="peer-chat-form">
-          <select class="peer-select peer-kind-sel" id="peer-chat-kind" title="消息类型">
+          <select class="peer-select peer-kind-sel" data-pick="compact" id="peer-chat-kind" title="消息类型">
             <option value="ask" ${chatKind === "ask" ? "selected" : ""}>提问</option>
             <option value="reply" ${chatKind === "reply" ? "selected" : ""}>回复</option>
             <option value="fyi" ${chatKind === "fyi" ? "selected" : ""}>同步</option>

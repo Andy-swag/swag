@@ -3138,8 +3138,10 @@ html[data-wp="1"] .sq-btn { background: color-mix(in srgb, var(--bg) 62%, transp
 .peer-msg-subj { font-weight: 650; font-size: 12.5px; margin-bottom: 4px; }
 .peer-msg-meta { margin-top: 5px; font-size: 11px; color: var(--fg-3); }
 .peer-chat-compose { display: flex; gap: 8px; align-items: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--bg); }
-.peer-kind-sel { flex: none; height: 38px; }
-.peer-chat-compose textarea { flex: 1; resize: none; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 13.5px; }
+.peer-kind-sel, .peer-chat-compose .pick { flex: none; width: auto; min-width: 72px; height: 38px; border-radius: 10px; }
+.peer-actions .pick, .peer-drawer-row .pick, .peer-mode-pick .pick { width: auto; max-width: 100%; flex: none; }
+.peer-chat-compose textarea { flex: 1 1 auto; min-width: 0; width: auto; min-height: 38px; max-height: 140px; resize: none; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--fg); font: inherit; font-size: 13.5px; line-height: 1.45; }
+.peer-chat-compose button[type="submit"] { flex: none; height: 38px; padding: 0 16px; border-radius: 10px; }
 .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; text-decoration: none; white-space: nowrap; }
 .btn.danger { color: var(--hl-del); border-color: color-mix(in srgb, var(--hl-del) 40%, var(--line-2)); }
 @media (max-width: 640px) {
