@@ -68,12 +68,14 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .nav-ico svg {width:19px;height:19px}
 .side .nav-item.active,.side .item.active {background:var(--bg);box-shadow:0 0 0 1px var(--line),var(--shadow-sm)}
 .side .active .name,.side .active .glyph {color:var(--accent)}
-.side .name {font-size:14px;font-weight:560}
-.side .active .name {font-weight:650}
+.side .name {font-size:13.5px;font-weight:500}
+.side .active .name {font-weight:600}
+.side-scroll .item .name {font-weight:400}
+.side-scroll .item.active .name {font-weight:500}
 .side .sub {font:12px/1.45 var(--sans);margin-top:3px}
 .side .item .sub {font-size:11.5px}
 .side .group {margin-top:20px}
-.side .group h2 {letter-spacing:.04em;font-size:12px;font-weight:600;color:var(--fg-2)}
+.side .group h2 {letter-spacing:.04em;font-size:12px;font-weight:500;color:var(--fg-2)}
 .group .count {font-weight:400;letter-spacing:0}
 .side-scroll {padding:0 12px 16px}
 .side-scroll .item {padding-block:9px}
@@ -85,7 +87,7 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 
 /* Conversation */
 .d-head {padding:14px 26px;min-height:72px;gap:10px;background:var(--silk)}
-.d-name {font-size:17px;font-weight:650;letter-spacing:-.025em}
+.d-name {font-size:16px;font-weight:600;letter-spacing:-.02em}
 .d-name .kind {font:500 11.5px var(--sans);letter-spacing:0;color:var(--fg-2);border:0;background:var(--bg-3);padding:3px 7px}
 .d-meta {font-size:12px;line-height:1.6;min-width:0;max-width:100%;gap:10px}
 .d-meta>* {min-width:0}
@@ -109,13 +111,13 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .avatar,.avatar img {height:26px;width:26px;border-radius:8px}
 .msg.assistant:has(>.decision-title) {width:fit-content;min-width:min(450px,100%);padding:15px 19px 16px;border:1px solid var(--line-2);border-radius:15px;background:var(--bg);box-shadow:0 2px 6px #80274410}
 .say:has(.decision-title)>.avatar {margin-top:12px}
-.decision-title {display:flex;align-items:center;gap:7px;font-size:12.5px;line-height:20px;font-weight:650;color:var(--accent);margin-bottom:8px}
+.decision-title {display:flex;align-items:center;gap:7px;font-size:12.5px;line-height:20px;font-weight:600;color:var(--accent);margin-bottom:8px}
 .decision-title.review {color:var(--attn)}
 .decision-title small {font-weight:450;font-size:11.5px;color:var(--fg-3);margin-left:auto}
 .msg.assistant:has(>.review) blockquote {background:var(--soft);border:0;border-radius:8px;padding:12px 14px;font-size:.94em}
 .msg.assistant:has(>.review) blockquote>:last-child {margin-bottom:0}
 .reply-opts {align-items:center;gap:8px;flex-wrap:wrap;margin-top:15px}
-.reply-opts .reply-opt,.pi-opts .btn {height:auto;min-height:35px;padding:7px 14px;border:1px solid var(--line-2);border-radius:8px;font-size:13px;line-height:1.4;font-weight:550;box-shadow:none;color:var(--fg);background:var(--bg);white-space:normal;overflow-wrap:anywhere;text-align:left}
+.reply-opts .reply-opt,.pi-opts .btn {height:auto;min-height:35px;padding:7px 14px;border:1px solid var(--line-2);border-radius:8px;font-size:13px;line-height:1.4;font-weight:500;box-shadow:none;color:var(--fg);background:var(--bg);white-space:normal;overflow-wrap:anywhere;text-align:left}
 .btn.primary,.cbar .send,.side .active .nav-ico {
   background-image:linear-gradient(155deg,color-mix(in srgb,var(--sakura) 19%,var(--accent)),var(--accent) 75%);
   box-shadow:inset 0 1px 0 #ffffff32,0 2px 5px #93294d1a
@@ -123,7 +125,7 @@ button.icon-btn:hover,a.icon-btn:hover {background:var(--bg-3);color:var(--fg)}
 .reply-opts .reply-opt:first-child,.pi-opts .btn:first-child,.reply-custom-send {
   color:color-mix(in srgb,var(--accent) 74%,var(--fg));
   background:var(--wash);border:1px solid color-mix(in srgb,var(--sakura) 40%,var(--bg));
-  font-weight:550;box-shadow:none
+  font-weight:500;box-shadow:none
 }
 .reply-opts .reply-opt.reply-delegate {color:var(--accent);background:transparent;border-color:var(--line)}
 .reply-opts .reply-opt.reply-custom-btn {background:transparent;color:var(--fg-2);border-color:transparent}
@@ -151,12 +153,12 @@ html[data-wp="1"] .thread {background:color-mix(in srgb,var(--bg) 38%,transparen
 /* Inbox, tasks, schedules and memory */
 .tabs {gap:20px;padding:0 26px;background:var(--bg)}
 .tabs button,.peers-tabs .peers-tab {border-radius:0;min-height:45px;padding:10px 2px;border:0;border-bottom:2px solid transparent;font-weight:500;font-size:13.5px;background:transparent}
-.tabs button.on,.peers-tabs .peers-tab.active {background:none;color:var(--accent);border-color:var(--accent);font-weight:650}
+.tabs button.on,.peers-tabs .peers-tab.active {background:none;color:var(--accent);border-color:var(--accent);font-weight:600}
 .tabs .tab-badge.blue {background:var(--wash);color:var(--accent)}
 .auto-body {padding-top:24px;background:var(--soft);scroll-padding-block:72px 90px}
 .auto-body .panel-intro {margin-top:0;line-height:1.75;color:var(--fg-2)}
 .card,.pi-card {border-radius:13px;border:1px solid var(--line);box-shadow:0 1px 2px #84264608}
-.card-h,.pi-title {font-size:14px;font-weight:630}
+.card-h,.pi-title {font-size:14px;font-weight:500}
 .card-h {min-height:52px;padding:14px 18px}
 .card .row {padding:15px 18px}
 .card .row .text {font-size:14px;line-height:1.6}
