@@ -218,3 +218,41 @@ func TestParseReplyAcceptsTrailingFlagsAndRespectsDoubleDash(t *testing.T) {
 		t.Fatalf("unexpected literal result: %+v", lit)
 	}
 }
+
+func TestUncertainWorkerGraceRecheckBeforeAlert(t *testing.T) {
+	sp := &Super{st: defaultState(t.TempDir())}
+	d := &workerDelivery{Key: workerDeliveryKey{ID: "0123456789abcdef0123456789abcdef", Worker: "w1", TriggerIDs: []string{"t1"}}}
+	sp.st.workerDeliveries = map[string]*workerDelivery{d.Key.ID: d}
+	sp.st.Triggers = []*Trigger{{ID: "t1", Status: "confirming", DeliveryID: d.Key.ID, Targets: []string{"w1"}}}
+
+	// Initial transient timeout: schedules 10s silent recheck without emitting an error card.
+	sp.applyWorkerReceiptLocked(d, workerReceipt{}, context.DeadlineExceeded, "")
+	if len(sp.st.Entries) != 0 || d.alerted {
+		t.Fatalf("expected silent first grace check, got entries=%d alerted=%v", len(sp.st.Entries), d.alerted)
+	}
+	if d.nextCheck.IsZero() || time.Until(d.nextCheck) > 12*time.Second {
+		t.Fatalf("expected ~10s grace recheck, got %v", time.Until(d.nextCheck))
+	}
+
+	// If follow-up check still fails, emit error alert once.
+	sp.applyWorkerReceiptLocked(d, workerReceipt{}, context.DeadlineExceeded, "check")
+	if len(sp.st.Entries) != 1 || sp.st.Entries[0].Tone != "error" || !d.alerted {
+		t.Fatalf("expected single error alert after failed recheck, got %+v", sp.st.Entries)
+	}
+	// Subsequent failed check does not spam another error entry.
+	sp.applyWorkerReceiptLocked(d, workerReceipt{}, context.DeadlineExceeded, "check")
+	if len(sp.st.Entries) != 1 {
+		t.Fatalf("expected no duplicate error alert, got %d", len(sp.st.Entries))
+	}
+
+	// Silent self-heal case: first timeout then check returns received -> zero error/info noise.
+	sp2 := &Super{st: defaultState(t.TempDir())}
+	d2 := &workerDelivery{Key: workerDeliveryKey{ID: "fedcba9876543210fedcba9876543210", Worker: "w2", TriggerIDs: []string{"t2"}}}
+	sp2.st.workerDeliveries = map[string]*workerDelivery{d2.Key.ID: d2}
+	sp2.st.Triggers = []*Trigger{{ID: "t2", Status: "confirming", DeliveryID: d2.Key.ID, Targets: []string{"w2"}}}
+	sp2.applyWorkerReceiptLocked(d2, workerReceipt{}, context.DeadlineExceeded, "")
+	sp2.applyWorkerReceiptLocked(d2, workerReceipt{Status: "received", At: time.Now()}, nil, "check")
+	if len(sp2.st.Entries) != 0 || len(sp2.st.workerDeliveries) != 0 {
+		t.Fatalf("expected silent auto-heal with 0 entries, got entries=%d deliveries=%d", len(sp2.st.Entries), len(sp2.st.workerDeliveries))
+	}
+}

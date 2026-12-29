@@ -18,6 +18,7 @@ type workerDelivery struct {
 	Reason    string
 	busy      bool
 	checked   bool
+	alerted   bool
 	nextCheck time.Time
 }
 
@@ -176,7 +177,7 @@ func (sp *Super) checkWorkerReceipts(parent context.Context) {
 	}
 	due.busy = true
 	sp.mu.Unlock()
-	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	ack, err := sp.workerReceipt(ctx, due.Key, "")
 	sp.mu.Lock()
@@ -184,10 +185,16 @@ func (sp *Super) checkWorkerReceipts(parent context.Context) {
 	sp.applyWorkerReceiptLocked(due, ack, err, "check")
 }
 
-func (sp *Super) uncertainWorkerLocked(d *workerDelivery, reason string) {
-	d.nextCheck = time.Now().Add(30 * time.Second)
-	if d.Reason == "" {
-		sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 投递待核实（%s），不会自动重发。%s", d.Key.Worker, d.Key.ID, reason), d.Key.Worker, "error")
+func (sp *Super) uncertainWorkerLocked(d *workerDelivery, reason string, immediate bool) {
+	firstUncertain := d.Reason == ""
+	if firstUncertain && !immediate {
+		d.nextCheck = time.Now().Add(10 * time.Second)
+	} else {
+		d.nextCheck = time.Now().Add(30 * time.Second)
+		if !d.alerted {
+			d.alerted = true
+			sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 投递待核实（%s），不会自动重发。%s", d.Key.Worker, d.Key.ID, reason), d.Key.Worker, "error")
+		}
 	}
 	if d.Reason != reason {
 		d.Reason = reason
@@ -208,11 +215,11 @@ func (sp *Super) applyWorkerReceiptLocked(d *workerDelivery, ack workerReceipt, 
 	case action == "cancel":
 		choice = "cancelled"
 	case err != nil:
-		sp.uncertainWorkerLocked(d, err.Error())
+		sp.uncertainWorkerLocked(d, err.Error(), action != "")
 	case (ack.Status == "rejected" || (action == "retry" && d.checked)) && sp.canRetryDeliveryLocked(d):
 		choice = "queued"
 	default:
-		sp.uncertainWorkerLocked(d, "转录中未能确认对应的输入，请先核对原终端")
+		sp.uncertainWorkerLocked(d, "转录中未能确认对应的输入，请先核对原终端", action != "")
 	}
 	if choice == "uncertain" {
 		_ = sp.flushLocked()
@@ -222,7 +229,7 @@ func (sp *Super) applyWorkerReceiptLocked(d *workerDelivery, ack workerReceipt, 
 	for _, id := range d.Key.TriggerIDs {
 		t := sp.st.trigger(id)
 		if t == nil || t.DeliveryID != d.Key.ID || t.Status != "confirming" || !contains(t.Targets, d.Key.Worker) {
-			sp.uncertainWorkerLocked(d, "保存的投递记录与任务不一致")
+			sp.uncertainWorkerLocked(d, "保存的投递记录与任务不一致", true)
 			return "uncertain"
 		}
 		list = append(list, t)
@@ -254,10 +261,10 @@ func (sp *Super) applyWorkerReceiptLocked(d *workerDelivery, ack workerReceipt, 
 			*t = before[i]
 		}
 		sp.st.workerDeliveries[d.Key.ID] = d
-		sp.uncertainWorkerLocked(d, "收据尚未保存，请检查磁盘后重新核对")
+		sp.uncertainWorkerLocked(d, "收据尚未保存，请检查磁盘后重新核对", true)
 		return "uncertain"
 	}
-	if d.Reason != "" || action == "received" || action == "cancel" || action == "retry" {
+	if d.alerted || action == "received" || action == "cancel" || action == "retry" {
 		msg := map[string]string{"received": "已确认收单", "queued": "已重新排队", "cancelled": "已撤销待核实记录"}[choice]
 		sp.addEntryLocked("event", mainThread, d.Key.Worker+" "+msg+"（"+d.Key.ID+"）", d.Key.Worker, "info")
 	}
