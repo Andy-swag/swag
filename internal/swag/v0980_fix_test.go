@@ -256,3 +256,23 @@ func TestUncertainWorkerGraceRecheckBeforeAlert(t *testing.T) {
 		t.Fatalf("expected silent auto-heal with 0 entries, got entries=%d deliveries=%d", len(sp2.st.Entries), len(sp2.st.workerDeliveries))
 	}
 }
+
+func TestThoughtSummaryNotMisclassifiedAsVerificationBlock(t *testing.T) {
+	thought := "○ Thought for 10.8s (Timer expiration triggers review of run dv-f42b1e80 for DP2 v67. Verification required on batch output.) ● Ran (swag spawn ...)"
+	if isAgentFatalError(thought) || isPermanentAuthBlock(thought) {
+		t.Fatalf("agent thought summary must not trigger fatal/auth block: %q", thought)
+	}
+	prose := "Verification required on downstream parquet shards before merge."
+	if isVerificationRequiredError(prose) {
+		t.Fatalf("ordinary task prose must not match verificationReqRe: %q", prose)
+	}
+	for _, realErr := range []string{
+		"Error: Verification Required — please verify your account in browser",
+		"⚠ Verification Required: visit https://accounts.google.com/verify",
+		"Account verification required to continue",
+	} {
+		if !isVerificationRequiredError(realErr) || !isPermanentAuthBlock(realErr) {
+			t.Fatalf("real verification block must still match: %q", realErr)
+		}
+	}
+}

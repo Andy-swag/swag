@@ -30,8 +30,9 @@ var (
 	bannerOnlyRe    = regexp.MustCompile(`(?i)(OpenAI Codex|Ask Codex to do anything|YOLO mode|Claude Code|swag\s+_bridge|\bready\b|acp[- ]?bridge)`)
 	agentFatalErrRe = regexp.MustCompile(`(?i)(api error|please run /login|invalid api key|quota exceeded|daily limit|rate.?limit(ed)?\b|overloaded|unauthori[sz]ed|credit balance|unexpected status \d{3})`)
 	cliLoginWallRe  = regexp.MustCompile(`(?i)(you are (?:currently )?not (?:signed|logged) in|please (?:sign|log)\s*in to (?:view|continue|use)|authentication required\b.*(?:visit the url|login)|login (?:reached its time limit|timed?\s*out|expired)\b|(?:your )?(?:login|session|oauth token) (?:has )?(?:expired|timed?\s*out)|no providers? (?:is )?configured\b|select (?:a )?(?:login|auth(?:entication)?) method|登录(?:超时|已?过期|已?失效|态已?(?:失效|过期)|二维码已?过期)|请(?:重新|先|扫码)登录|未登录[，,。.：:\s]+请)`)
-	regionBlockedRe   = regexp.MustCompile(`(?i)(not currently available in your location|eligibility check failed|unsupported_country_region_territory)`)
-	verificationReqRe = regexp.MustCompile(`(?i)(verification required|verify your account|complete verification|account verification required)`)
+	regionBlockedRe     = regexp.MustCompile(`(?i)(not currently available in your location|eligibility check failed|unsupported_country_region_territory)`)
+	verificationReqRe   = regexp.MustCompile(`(?i)((?:^|[\s:⎿⚠❌✗])verification required(?:\s*[:—\-!]|$)|verification required\b.{0,80}\b(?:account|identity|browser|url|http|login|sign.?in|continue|google|antigravity)|verify your account|complete (?:account |identity )?verification|account verification required)`)
+	agentActivityLineRe = regexp.MustCompile(`^[○●◦▪]\s*(Thought for\b|Ran\b|Edited\b|Read\b|Wrote\b|Searched\b|Listed\b|Updated\b|Thinking\b|Tool\b)`)
 	agentWarnRe          = regexp.MustCompile(`(?i)(⚠\s*\d+\s*warnings?|f2 to view|⚠\s*warning\b|update available|deprecated|model.?fallback|falling back to|migrations?\b)`)
 	benignErrorLiteralRe = regexp.MustCompile(`(?i)(\berrors?\s*[:=]\s*(none|null|nil|0|false|""|'')\b|\b0\s+errors?\b)`)
 	hubRestartInterruptRe = regexp.MustCompile(`(?i)(hub 连接断开|connection reset by peer|broken pipe|unexpected eof|keepalive timeout|context canceled|server closed|transport is closing)`)
@@ -47,7 +48,7 @@ var (
 
 func isAgentFatalError(line string) bool {
 	s := strings.TrimSpace(line)
-	if s == "" || hubRestartInterruptRe.MatchString(s) || shellInitNoiseRe.MatchString(s) {
+	if s == "" || hubRestartInterruptRe.MatchString(s) || shellInitNoiseRe.MatchString(s) || agentActivityLineRe.MatchString(s) {
 		return false
 	}
 	if agentFatalErrRe.MatchString(s) || cliLoginWallRe.MatchString(s) || regionBlockedRe.MatchString(s) || verificationReqRe.MatchString(s) {
@@ -61,7 +62,7 @@ func isAgentFatalError(line string) bool {
 
 func isPermanentAuthBlock(msg string) bool {
 	s := strings.TrimSpace(msg)
-	if s == "" {
+	if s == "" || agentActivityLineRe.MatchString(s) {
 		return false
 	}
 	return isRegionBlockedError(s) || isVerificationRequiredError(s) || cliLoginWallRe.MatchString(s)
