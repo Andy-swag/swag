@@ -130,3 +130,39 @@ func TestApprovalLookupRequiresActiveCardAndRecallRevokesIt(t *testing.T) {
 		lookup(sc.Target, http.StatusForbidden)
 	}
 }
+
+func TestHumanTextAuthorizesSendQuotedReplyFormat(t *testing.T) {
+	// v0.9.76+ quoted reply format embeds [Original options: [..., "先不发"/"取消"]];
+	// those other unselected options must NEVER veto an explicit confirmation click.
+	quotedConfirm := "[Reply to e22760 · Swag]\n确认发到项目群\n[Original options: [\"确认发到项目群\",\"改私聊发给张三\",\"先不发\"]]\n[Quoted message, context only]\n已为你起草好消息"
+	if !humanTextAuthorizesSend(quotedConfirm) {
+		t.Fatal("expected quoted confirmation click to authorize send despite 先不发 in original options")
+	}
+	quotedCancel := "[Reply to e22760 · Swag]\n先不发\n[Original options: [\"确认发到项目群\",\"先不发\"]]\n[Quoted message, context only]\n已为你起草好消息"
+	if humanTextAuthorizesSend(quotedCancel) {
+		t.Fatal("expected quoted cancel click to NOT authorize send")
+	}
+	quotedInquiry := "[Reply to e22760 · Swag]\n查看进展\n[Original options: [\"确认发送\",\"取消\"]]\n[Quoted message, context only]\n请确认发送以下内容"
+	if humanTextAuthorizesSend(quotedInquiry) {
+		t.Fatal("expected non-send inquiry quoting a send prompt to NOT authorize send")
+	}
+	legacyConfirm := "[in reply to Swag: 是否发送？先不发？]\n\n确认发送"
+	if !humanTextAuthorizesSend(legacyConfirm) {
+		t.Fatal("expected legacy quoted confirmation to authorize send")
+	}
+
+	// End-to-end: mint-human succeeds immediately after clicking an unbound confirmation button.
+	sp := &Super{st: defaultState(t.TempDir())}
+	srv := &Server{sup: sp}
+	sp.Ingest("chat", mainThread, "you", quotedConfirm, "", "", "")
+	b, _ := json.Marshal(map[string]string{
+		"action":         "plugin:feishu-user-sender:send",
+		"target":         "oc_demo_group",
+		"payload_sha256": sha256HexString("test-body"),
+	})
+	w := httptest.NewRecorder()
+	srv.superApprovalMintHuman(w, httptest.NewRequest("POST", "/api/super/approvals/mint-human", bytes.NewReader(b)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected mint-human 200 on quoted confirmation turn, got %d: %s", w.Code, w.Body.String())
+	}
+}

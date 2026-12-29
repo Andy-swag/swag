@@ -404,8 +404,19 @@ func humanTextAuthorizesSend(text string) bool {
 	if s == "" {
 		return false
 	}
-	// If this is a quoted reply to a Swag message, inspect only the owner's reply line.
-	if idx := strings.LastIndex(s, "\n\n"); strings.HasPrefix(s, "[in reply to ") && idx >= 0 {
+	// If this is a quoted reply to a Swag message, inspect only the owner's reply line
+	// (never the original options like "取消"/"先不发" or the quoted Swag body).
+	if strings.HasPrefix(s, "[reply to ") {
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			s = s[nl+1:]
+			for _, marker := range []string{"\n[original options:", "\n[quoted message, context only]"} {
+				if cut := strings.Index(s, marker); cut >= 0 {
+					s = s[:cut]
+				}
+			}
+			s = strings.TrimSpace(s)
+		}
+	} else if idx := strings.LastIndex(s, "\n\n"); strings.HasPrefix(s, "[in reply to ") && idx >= 0 {
 		s = strings.TrimSpace(s[idx+2:])
 	}
 	if s == "" {
@@ -458,15 +469,43 @@ func (sp *Super) consumeFreshHumanChatTurnLocked(now time.Time) (string, bool) {
 	if latestChat == nil || now.Sub(latestChat.At) > humanTurnApprovalWindow {
 		return "", false
 	}
+	st := sp.ensureApprovalsLocked()
+	// A reply to an approval-bound card is strictly scoped to that card's own
+	// approval grant — never let it fall through to mint for a different target
+	// or re-mint after the card/reply is recalled.
+	if reID := sp.quotedEntryIDLocked(latestChat); reID != "" {
+		if st.byEnt[reID] != nil {
+			return "", false
+		}
+		if orig := sp.entryForPinLocked(reID); orig != nil && orig.Approval {
+			return "", false
+		}
+	}
 	if !humanTextAuthorizesSend(latestChat.Text) {
 		return "", false
 	}
-	st := sp.ensureApprovalsLocked()
 	if st.chatMintUses[latestChat.ID] >= 4 {
 		return "", false
 	}
 	st.chatMintUses[latestChat.ID]++
 	return latestChat.ID, true
+}
+
+func (sp *Super) quotedEntryIDLocked(t *Trigger) string {
+	if t == nil {
+		return ""
+	}
+	if t.Ref != "" {
+		if e := sp.entryForPinLocked(t.Ref); e != nil && e.Re != nil && e.Re.Entry != "" {
+			return e.Re.Entry
+		}
+	}
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(t.Text), "[Reply to "); ok {
+		if end := strings.IndexAny(rest, " \t]\n"); end > 0 {
+			return strings.TrimSpace(rest[:end])
+		}
+	}
+	return ""
 }
 
 func (sp *Super) hasFreshHumanSendTurn(now time.Time) bool {
