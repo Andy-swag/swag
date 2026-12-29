@@ -185,3 +185,36 @@ func TestLarkInboxDropsEmptyTextEvent(t *testing.T) {
 		t.Fatal("expected empty-text DM event file to be deleted instead of leaking")
 	}
 }
+
+func TestParseReplyAcceptsTrailingFlagsAndRespectsDoubleDash(t *testing.T) {
+	body, err := parseReply([]string{
+		"--re", "e22364",
+		"下一步你想先做什么？",
+		"--opt", "清洗数据",
+		"--opt", "先测吞吐",
+		"--opt=稍后定",
+		"--check",
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("parseReply trailing flags: %v", err)
+	}
+	if body["text"] != "下一步你想先做什么？" {
+		t.Fatalf("expected clean text without --opt, got %q", body["text"])
+	}
+	opts, _ := body["options"].([]string)
+	if len(opts) != 3 || opts[0] != "清洗数据" || opts[1] != "先测吞吐" || opts[2] != "稍后定" {
+		t.Fatalf("expected 3 parsed options, got %#v", body["options"])
+	}
+	if body["check"] != true || body["re"] != "e22364" {
+		t.Fatalf("expected check=true re=e22364, got %+v", body)
+	}
+
+	// Literal --opt after "--" must stay in text.
+	lit, err := parseReply([]string{"--", "用法：swag reply --opt A"}, nil, true)
+	if err != nil {
+		t.Fatalf("parseReply -- literal: %v", err)
+	}
+	if lit["text"] != "用法：swag reply --opt A" || lit["options"] != nil {
+		t.Fatalf("unexpected literal result: %+v", lit)
+	}
+}

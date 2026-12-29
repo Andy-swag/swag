@@ -165,6 +165,39 @@ type flagList []string
 func (l *flagList) String() string     { return strings.Join(*l, ", ") }
 func (l *flagList) Set(v string) error { *l = append(*l, v); return nil }
 
+// reorderFlagArgs moves known flags (and their values) ahead of positional
+// arguments so Go's flag.FlagSet parses forms like `swag reply "text" --opt A`
+// instead of swallowing `--opt` into the message text. A bare "--" stops
+// reordering so callers can still pass literal flag-like text.
+func reorderFlagArgs(fs *flag.FlagSet, args []string) []string {
+	var flagsOut, posOut []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			posOut = append(posOut, args[i:]...)
+			break
+		}
+		if len(a) > 1 && a[0] == '-' {
+			trimmed := strings.TrimLeft(a, "-")
+			name, _, hasEq := strings.Cut(trimmed, "=")
+			if f := fs.Lookup(name); f != nil {
+				flagsOut = append(flagsOut, a)
+				isBool := false
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+					isBool = true
+				}
+				if !hasEq && !isBool && i+1 < len(args) {
+					i++
+					flagsOut = append(flagsOut, args[i])
+				}
+				continue
+			}
+		}
+		posOut = append(posOut, a)
+	}
+	return append(flagsOut, posOut...)
+}
+
 func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	fs := flag.NewFlagSet("reply", flag.ContinueOnError)
 	thread := fs.String("thread", mainThread, "thread to reply in")
@@ -178,7 +211,7 @@ func parseReply(args []string, in io.Reader, tty bool) (map[string]any, error) {
 	appSHA := fs.String("approval-sha256", "", "bind a payload sha256 to this reply")
 	appBody := fs.String("approval-body-file", "", "preview and bind the UTF-8 draft in this file (same digest as approve-human --body-file)")
 	appOpt := fs.String("approve-option", "", "option label that activates the approval token")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagArgs(fs, args)); err != nil {
 		return nil, err
 	}
 	t := strings.Join(fs.Args(), " ")
