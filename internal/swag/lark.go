@@ -426,12 +426,16 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 				})
 			}
 		}
-		if larkCallbackActive.Load() && n.needsYou() && !n.approval {
+		if larkCallbackActive.Load() && n.needsYou() {
 			reTag := n.entryID
 			if reTag == "" {
 				reTag = "free"
 			}
 			rememberLarkSummary(reTag, clip(n.text, 500))
+			placeholder := "其他：直接输入你想回复 Swag 的内容…"
+			if n.approval {
+				placeholder = "其他：输入修改意见或回复（不会触发发送）…"
+			}
 			els = append(els, map[string]any{
 				"tag":              "form",
 				"name":             "swag_reply_form_" + strconv.Itoa(i),
@@ -443,7 +447,7 @@ func renderLarkCard(ns []notice, link, cid string, answered map[string]string) s
 						"required":    true,
 						"width":       "fill",
 						"max_length":  1000,
-						"placeholder": map[string]string{"tag": "plain_text", "content": "其他：直接输入你想回复 Swag 的内容…"},
+						"placeholder": map[string]string{"tag": "plain_text", "content": placeholder},
 					},
 					map[string]any{
 						"tag":              "button",
