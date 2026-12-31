@@ -385,7 +385,11 @@ func (sp *Super) tick(parent context.Context) {
 			w.PaneID = a.Pane
 			sp.changed()
 			if prev == "blocked" {
-				sp.syncLarkResolve([]string{"blocked:" + w.Name}, "已在 Swag 处理确认")
+				label := "等待已解除（继续执行中）"
+				if now.Sub(sp.lastAnswer[w.PaneID]) < 15*time.Second {
+					label = "已在 Swag 处理确认"
+				}
+				sp.syncLarkResolve([]string{"blocked:" + w.Name}, label)
 			}
 			switch {
 			case a.Status == "blocked":
@@ -685,15 +689,29 @@ func (sp *Super) workerSettled(ctx context.Context, w *Worker, blocked bool) {
 		log.Printf("worker %s: trusted its folder %s", w.Name, w.Cwd)
 		return
 	}
-	summary := sp.lastAssistant(ctx, w)
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
 	if blocked {
+		choices, isDialog := sp.confirmBlockedDialog(ctx, w.PaneID)
+		if !isDialog {
+			sp.mu.Lock()
+			if w.Status == "blocked" {
+				w.Status = "working"
+				sp.changed()
+			}
+			sp.mu.Unlock()
+			log.Printf("worker %s: ignoring non-dialog blocked screen", w.Name)
+			return
+		}
+		summary := sp.lastAssistant(ctx, w)
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
 		sp.ingestLocked("worker", w.Thread, w.Name,
-			fmt.Sprintf("worker %s is BLOCKED on a dialog in its terminal (the human also sees it as a card in chat). Screen:\n%s%s\nIf the answer follows from what the human asked, or is routine, answer it yourself: `swag answer %s <choice>`. Leave it to the human only when it is theirs to decide (see ROUTER.md).", w.Name, summary, sp.choicesText(ctx, w.PaneID), w.Name), "", "", w.Name)
+			fmt.Sprintf("worker %s is BLOCKED on a dialog in its terminal (the human also sees it as a card in chat). Screen:\n%s%s\nIf the answer follows from what the human asked, or is routine, answer it yourself: `swag answer %s <choice>`. Leave it to the human only when it is theirs to decide (see ROUTER.md).", w.Name, summary, choices, w.Name), "", "", w.Name)
 		sp.addEntryLocked("event", w.Thread, w.Name+" 等你确认", w.Name, "blocked")
 		return
 	}
+	summary := sp.lastAssistant(ctx, w)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
 	if msg := sp.workerAgentError(ctx, w, summary); msg != "" {
 		// Its agent stopped it (out of quota, logged out, the API down):
 		// the turn ended, the work did not.
@@ -1151,6 +1169,29 @@ func (sp *Super) SpawnWithOptions(kind, cwd, task, thread, name, by, machine, mo
 		tell(nil)
 	}()
 	return w, started, nil
+}
+
+// confirmBlockedDialog verifies a herdr-reported blocked status against the
+// actual terminal screen so transient prompt/footer renders (e.g. agy resuming
+// with "> Auto mode: ...") do not emit phantom "等你确认" Feishu cards.
+// If herdr.Read fails transiently, it fails safe and treats the block as real.
+func (sp *Super) confirmBlockedDialog(ctx context.Context, pane string) (string, bool) {
+	if pane == "" || sp.s == nil || sp.s.herdr == nil {
+		return "", true
+	}
+	rr, err := sp.s.herdr.Read(ctx, pane, "detection", "text", 0)
+	if err != nil {
+		return "", true
+	}
+	if !screenAsks(rr.Text) {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("\nChoices:")
+	for i, c := range parseApproval(rr.Text).Choices {
+		fmt.Fprintf(&b, "\n  %d. %s", i+1, c.Label)
+	}
+	return b.String(), true
 }
 
 // choicesText lists a dialog's choices for the router, numbered as `swag

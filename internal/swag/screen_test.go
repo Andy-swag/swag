@@ -240,6 +240,24 @@ func TestCodexFolderAccessApproval(t *testing.T) {
 	}
 }
 
+func TestAgyAutoModeSummaryNotDialog(t *testing.T) {
+	// A resumed agy worker showing a numbered status report above its normal
+	// "> Auto mode: ..." footer is NOT a permission dialog and must never trigger
+	// a phantom "等你确认" blocked notification.
+	resumedSummary := strings.Join([]string{
+		"  2. Build job started:",
+		"      • Task ID: #1001",
+		"      • Status: running (attempt=1, error=null)",
+		"  3. ETA and next check:",
+		"      • Expected completion in ~30m.",
+		"> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+		"? for shortcuts                                      auto · Gemini · medium",
+	}, "\n")
+	if screenAsks(resumedSummary) {
+		t.Fatalf("normal agy auto-mode summary footer falsely classified as dialog: %+v", parseApproval(resumedSummary))
+	}
+}
+
 func TestTrimScreenBlankTail(t *testing.T) {
 	in := "\x1b[0m\x1b[32mline 1\x1b[0m\r\n\r\nline 3\r\n   \r\n\x1b[0m   \r\n"
 	want := "\x1b[0m\x1b[32mline 1\x1b[0m\r\n\r\nline 3"

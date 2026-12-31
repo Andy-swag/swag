@@ -1135,6 +1135,7 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	sp.mu.Lock()
 	sp.noteAnsweredLocked(wk)
+	sp.syncLarkResolve([]string{"blocked:" + wk.Name}, "已选："+clip(label, 40))
 	sp.addEntryLocked("event", wk.Thread, "替 "+wk.Name+" 选了："+clip(label, 80), wk.Name, "info")
 	sp.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true, "picked": label})
