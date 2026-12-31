@@ -186,3 +186,16 @@ func TestExternalReferencesIsolateRouterTurn(t *testing.T) {
 		t.Fatal("reply lost its original context or tracking instructions")
 	}
 }
+
+func TestStaleReclaimableStatus(t *testing.T) {
+	for _, s := range []string{"done", "Done", "idle", "unknown", "exited", "stopped"} {
+		if !isStaleReclaimableStatus(s) {
+			t.Fatalf("expected %q to be reclaimable", s)
+		}
+	}
+	for _, s := range []string{"working", "starting", "blocked", "running", ""} {
+		if isStaleReclaimableStatus(s) {
+			t.Fatalf("active status %q must never be reclaimed", s)
+		}
+	}
+}

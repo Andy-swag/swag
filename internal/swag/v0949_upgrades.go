@@ -219,7 +219,20 @@ func (sp *Super) stopWorkerLocked(ctx context.Context, wk *Worker, automatic boo
 			}
 		}
 		if wsID != "" {
-			_ = sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
+			closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var closeErr error
+			for attempt := 0; attempt < 3; attempt++ {
+				if closeErr = sp.s.herdr.Call(closeCtx, "workspace.close", map[string]any{"workspace_id": wsID}, nil); closeErr == nil {
+					break
+				}
+				if attempt < 2 && sleepCtx(closeCtx, time.Duration(attempt+1)*1500*time.Millisecond) != nil {
+					break
+				}
+			}
+			if closeErr != nil {
+				log.Printf("stop %s: workspace.close %s failed after retries: %v", name, wsID, closeErr)
+			}
 		}
 	}
 	sp.mu.Lock()

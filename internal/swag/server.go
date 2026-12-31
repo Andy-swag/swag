@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -772,23 +773,96 @@ func (s *Server) startAgentWithProfile(ctx context.Context, machine, herdrKind, 
 		params["args"] = args
 	}
 	deadline := time.Now().Add(10 * time.Second)
+	reclaimed := false
 	for {
 		err = s.herdr.Call(ctx, "agent.start", params, nil)
 		var he *HerdrError
-		if err == nil || !errors.As(err, &he) || he.Code == "agent_not_ready" || time.Now().After(deadline) ||
-			strings.Contains(he.Code, "name") {
+		if err == nil || !errors.As(err, &he) || he.Code == "agent_not_ready" || time.Now().After(deadline) {
+			break
+		}
+		if he.Code == "agent_name_taken" && !reclaimed {
+			reclaimed = true
+			if s.reclaimStaleNamedAgent(ctx, machine, name, wsID) {
+				if ser := sleepCtx(ctx, 400*time.Millisecond); ser != nil {
+					err = ser
+					break
+				}
+				continue
+			}
+			break
+		}
+		if strings.Contains(he.Code, "name") {
 			break
 		}
 		if ser := sleepCtx(ctx, 600*time.Millisecond); ser != nil {
-			return paneID, wsID, ser
+			err = ser
+			break
 		}
 	}
 	var he *HerdrError
 	if err == nil || (errors.As(err, &he) && he.Code == "agent_not_ready") {
 		s.markStarted(paneID)
 		s.herdr.Remember(paneID, name)
+		return paneID, wsID, err
 	}
-	return paneID, wsID, err
+	if wsID != "" {
+		_ = s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
+	}
+	return "", "", err
+}
+
+func isStaleReclaimableStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "done", "idle", "unknown", "exited", "stopped":
+		return true
+	default:
+		return false
+	}
+}
+
+// reclaimStaleNamedAgent closes a leftover non-active herdr workspace occupying
+// `name` on `machine` (for example after an earlier workspace.close failed during
+// a brief node disconnect). Never closes a working/starting/blocked pane or a
+// pane owned by a live non-ended worker.
+func (s *Server) reclaimStaleNamedAgent(ctx context.Context, machine, name, excludeWS string) bool {
+	if s == nil || s.herdr == nil || name == "" {
+		return false
+	}
+	agents, err := s.herdr.Agents(ctx)
+	if err != nil {
+		return false
+	}
+	closedAny := false
+	for _, a := range agents {
+		if a.Name == nil || *a.Name != name || a.WorkspaceID == "" || a.WorkspaceID == excludeWS {
+			continue
+		}
+		if machineOf(a.WorkspaceID) != machine {
+			continue
+		}
+		if a.LaunchPending || !isStaleReclaimableStatus(a.AgentStatus) {
+			return false
+		}
+		if s.sup != nil {
+			s.sup.mu.Lock()
+			owned := false
+			for _, w := range s.sup.st.Workers {
+				if w != nil && !w.Ended && !w.launching && w.PaneID != "" && w.PaneID == a.PaneID {
+					owned = true
+					break
+				}
+			}
+			s.sup.mu.Unlock()
+			if owned {
+				return false
+			}
+		}
+		if err := s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": a.WorkspaceID}, nil); err == nil {
+			log.Printf("reclaimed stale %s workspace %s for %s", a.AgentStatus, a.WorkspaceID, name)
+			closedAny = true
+		}
+	}
+	return closedAny
 }
 
 func (s *Server) closeWorkspace(w http.ResponseWriter, r *http.Request) {
